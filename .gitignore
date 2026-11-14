@@ -2,6 +2,7 @@
 build/
 app/build/
 local.properties
+.ci-keystore/
 *-debug.log
 firestore-debug.log
 firebase-debug.log
