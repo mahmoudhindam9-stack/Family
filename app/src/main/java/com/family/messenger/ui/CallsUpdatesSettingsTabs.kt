@@ -503,44 +503,7 @@ fun UpdatesTabContent(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = FamilyGreen.copy(alpha = 0.10f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = null,
-                        tint = FamilyGreen,
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Family ❤️ — الإصدار 1.0.0",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = FamilyGreen
-                        )
-                        Text(
-                            text = "التطبيق محدّث لأعلى إصدار ويعمل بكامل الخصائص (حساب Google + قاعدة بيانات Firestore السحابية).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = FamilyGreen
-                    )
-                }
-            }
+            com.family.messenger.update.GitHubReleaseUpdateCard()
         }
 
         item {

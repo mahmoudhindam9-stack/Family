@@ -1,21 +1,38 @@
-name: Android CI
+name: Android CI & Release
+
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    env:
+      GITHUB_RUN_NUMBER: ${{ github.run_number }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
 
-      - uses: actions/setup-java@v5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
+      - name: Restore unified signing keystore (debug.keystore)
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+          fi
+          ls -la debug.keystore
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -24,16 +41,44 @@ jobs:
           accept-android-sdk-licenses: true
           packages: platform-tools platforms;android-35 build-tools;35.0.0
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
 
-      - name: Build debug APK
-        run: gradle assembleDebug
+      - name: Build Signed APK
+        run: gradle assembleDebug --stacktrace
 
-      - name: Upload debug APK
+      - name: Prepare Release APK Assets
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk family-latest.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "Family-v1.0.${GITHUB_RUN_NUMBER}.apk"
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: family-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: family-signed-apk-v1.0.${{ github.run_number }}
+          path: |
+            family-latest.apk
+            Family-v1.0.${{ github.run_number }}.apk
           if-no-files-found: error
+
+      - name: Publish New GitHub Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Family ❤️ v1.0.${{ github.run_number }}
+          body: |
+            ### إصدار جديد من تطبيق Family ❤️ (v1.0.${{ github.run_number }})
+            - **رقم الإصدار (`versionName`)**: `1.0.${{ github.run_number }}`
+            - **كود البناء (`versionCode`)**: `${{ 10 + github.run_number }}`
+            - **التوقيع الرقمي**: موقّع بنفس شهادة التوقيع الموحدة (`SHA-1: 1C:4E:4E:FC:5D:B2:AC:41:5B:83:30:E3:D1:2C:AA:69:C1:C9:6D:C2`) لضمان التحديث السلس فوق النسخة المثبتة دون فقدان البيانات وبنفس ربط تسجيل الدخول بحساب Google.
+            - **طريقة التحديث**: سيقوم التطبيق بإشعارك تلقائياً بوجود هذا التحديث عند فتحه، أو يمكنك تحميل `family-latest.apk` وتثبيته مباشرةً.
+          files: |
+            family-latest.apk
+            Family-v1.0.${{ github.run_number }}.apk
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -15,8 +15,10 @@ android {
         applicationId = "com.family.messenger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 2
+        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.0.1"
+        resValue("string", "github_repo_default", System.getenv("GITHUB_REPOSITORY") ?: "")
     }
 
     signingConfigs {

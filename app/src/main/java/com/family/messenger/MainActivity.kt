@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun FamilyAppRoot() {
+    com.family.messenger.update.AutoUpdateStartupDialog()
+
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     var pendingUsername by rememberSaveable { mutableStateOf("") }
