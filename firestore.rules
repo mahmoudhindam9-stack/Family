@@ -1,0 +1,193 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 1. UserProfile Validation Blueprint
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.statusMessage is string && data.statusMessage.size() >= 1 && data.statusMessage.size() <= 120 &&
+             data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 60 &&
+             data.notificationsEnabled is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 2. FamilyMember Validation Blueprint
+    function isValidFamilyMember(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.relation is string && data.relation.size() >= 1 && data.relation.size() <= 40 &&
+             data.status is string && (data.status == 'approved' || data.status == 'pending') &&
+             data.isOnline is bool &&
+             data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 20 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 3. ChatMessage Validation Blueprint
+    function isValidChatMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 80 &&
+             data.conversationTitle is string && data.conversationTitle.size() >= 1 && data.conversationTitle.size() <= 60 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             data.isFromMe is bool &&
+             data.messageType is string && (data.messageType == 'text' || data.messageType == 'checkin' || data.messageType == 'heart') &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 4. CallRecord Validation Blueprint
+    function isValidCallRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 60 &&
+             data.memberRelation is string && data.memberRelation.size() >= 1 && data.memberRelation.size() <= 40 &&
+             data.callType is string && (data.callType == 'voice' || data.callType == 'video') &&
+             data.direction is string && (data.direction == 'outgoing' || data.direction == 'incoming' || data.direction == 'missed') &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 5. FamilyUpdate Validation Blueprint
+    function isValidFamilyUpdate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 500 &&
+             data.category is string && (data.category == 'family_news' || data.category == 'occasion' || data.category == 'release') &&
+             data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 10000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // /users/{userId}
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'username', 'displayName', 'statusMessage', 'familyName', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'statusMessage', 'familyName', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'statusMessage', 'familyName', 'notificationsEnabled', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // /family_members/{memberId}
+    match /family_members/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(memberId) &&
+                       incoming().keys().hasAll(['userId', 'username', 'displayName', 'relation', 'status', 'isOnline', 'avatarColor', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'relation', 'status', 'isOnline', 'avatarColor', 'createdAt', 'updatedAt']) &&
+                       isValidFamilyMember(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(memberId) &&
+                       isValidFamilyMember(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'relation', 'status', 'isOnline', 'avatarColor', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(memberId) && resource.data.userId == request.auth.uid;
+    }
+
+    // /messages/{messageId}
+    match /messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(messageId) &&
+                       incoming().keys().hasAll(['userId', 'conversationId', 'conversationTitle', 'senderName', 'text', 'isFromMe', 'messageType', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'conversationId', 'conversationTitle', 'senderName', 'text', 'isFromMe', 'messageType', 'createdAt']) &&
+                       isValidChatMessage(incoming());
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() && isValidId(messageId) && resource.data.userId == request.auth.uid;
+    }
+
+    // /calls/{callId}
+    match /calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       incoming().keys().hasAll(['userId', 'memberName', 'memberRelation', 'callType', 'direction', 'durationSeconds', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'memberName', 'memberRelation', 'callType', 'direction', 'durationSeconds', 'createdAt']) &&
+                       isValidCallRecord(incoming());
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;
+    }
+
+    // /updates/{updateId}
+    match /updates/{updateId} {
+      allow get: if isSignedIn() && isValidId(updateId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(updateId) &&
+                       incoming().keys().hasAll(['userId', 'authorName', 'title', 'content', 'category', 'likesCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'title', 'content', 'category', 'likesCount', 'createdAt', 'updatedAt']) &&
+                       isValidFamilyUpdate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(updateId) &&
+                       isValidFamilyUpdate(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'title', 'content', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(updateId) && resource.data.userId == request.auth.uid;
+    }
+  }
+}

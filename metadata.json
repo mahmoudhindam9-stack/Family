@@ -1,0 +1,6 @@
+{
+  "name": "Family",
+  "description": "Private family messenger for a closed family group with Google Sign-In, real-time chats, voice/video calls, and family updates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

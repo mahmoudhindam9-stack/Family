@@ -3,39 +3,381 @@ package com.family.messenger
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.family.messenger.auth.SignInScreen
+import com.family.messenger.auth.UsernameSetupScreen
+import com.family.messenger.auth.authStateFlow
+import com.family.messenger.auth.signOut
+import com.family.messenger.data.FamilyRepository
+import com.family.messenger.ui.ActiveCallOverlay
+import com.family.messenger.ui.CallsTabContent
+import com.family.messenger.ui.ChatsTabContent
+import com.family.messenger.ui.FamilyViewModel
+import com.family.messenger.ui.FriendsTabContent
+import com.family.messenger.ui.SettingsTabContent
+import com.family.messenger.ui.UiState
+import com.family.messenger.ui.UpdatesTabContent
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 private val FamilyGreen = Color(0xFF167C63)
+
+private val FamilyColorScheme = lightColorScheme(
+    primary = FamilyGreen,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD5F2EA),
+    onPrimaryContainer = Color(0xFF06382C),
+    secondary = Color(0xFF2B6959),
+    background = Color(0xFFF7FBF9),
+    surface = Color.White
+)
+
+private enum class FamilyTab(val title: String) {
+    FRIENDS("الأصدقاء"),
+    CHATS("المحادثات"),
+    CALLS("المكالمات"),
+    UPDATES("التحديثات"),
+    SETTINGS("الإعدادات")
+}
+
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { MaterialTheme(colorScheme = lightColorScheme(primary = FamilyGreen)) { FamilyApp() } } }
-}
-private enum class Tab(val title: String) { FRIENDS("الأصدقاء"), CHATS("المحادثات"), CALLS("المكالمات"), UPDATES("التحديثات"), SETTINGS("الإعدادات") }
-@Composable private fun FamilyApp() {
-    var selected by remember { mutableStateOf(Tab.FRIENDS) }
-    var username by remember { mutableStateOf("") }
-    var submitted by remember { mutableStateOf(false) }
-    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("Family ❤️", fontWeight = FontWeight.Bold) }) }, bottomBar = {
-        NavigationBar { Tab.entries.forEach { tab -> NavigationBarItem(selected == tab, { selected = tab }, icon = { Icon(when(tab) { Tab.FRIENDS -> Icons.Default.Group; Tab.CHATS -> Icons.Default.Chat; Tab.CALLS -> Icons.Default.Call; Tab.UPDATES -> Icons.Default.SystemUpdate; Tab.SETTINGS -> Icons.Default.Settings }, tab.title) }, label = { Text(tab.title) }) } }
-    }) { padding -> Column(Modifier.fillMaxSize().padding(padding).padding(18.dp)) {
-        when(selected) {
-            Tab.FRIENDS -> { Text("أهلًا بك في Family", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("مساحة خاصة تجمع أفراد الأسرة", color = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.height(24.dp)); Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { Text("الانضمام إلى الأسرة", style = MaterialTheme.typography.titleMedium); OutlinedTextField(username, { username = it; submitted = false }, label = { Text("اسم المستخدم") }, singleLine = true, modifier = Modifier.fillMaxWidth()); Button({ submitted = true }, enabled = username.trim().isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("إرسال طلب التفعيل") }; if(submitted) Text("تم إدخال الطلب محليًا فقط؛ يلزم ربط خدمة التفعيل بالخادم.", color = MaterialTheme.colorScheme.error) } }; Spacer(Modifier.height(18.dp)); Text("أفراد الأسرة", style = MaterialTheme.typography.titleLarge); Text("ستظهر الحسابات المعتمدة هنا بعد ربط قاعدة البيانات.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Tab.CHATS -> EmptyState("المحادثات", "يلزم ربط خدمة الرسائل الفورية لإرسال واستقبال الرسائل.")
-            Tab.CALLS -> EmptyState("المكالمات", "يلزم إعداد خدمة الاتصال الصوتي والمرئي.")
-            Tab.UPDATES -> EmptyState("تحديثات Family", "الإصدار الحالي 1.0.0\nستظهر الإصدارات المنشورة على GitHub بعد إعداد قناة التحديث والتحقق من التوقيع.")
-            Tab.SETTINGS -> EmptyState("الإعدادات", "إعدادات الحساب والإشعارات والخصوصية.")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MaterialTheme(colorScheme = FamilyColorScheme) {
+                    FamilyAppRoot()
+                }
+            }
         }
-    } }
+    }
 }
-@Composable private fun EmptyState(title: String, description: String) { Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { Box(Modifier.size(76.dp).clip(CircleShape).background(FamilyGreen.copy(alpha=.12f)), contentAlignment = Alignment.Center) { Text("❤️", style = MaterialTheme.typography.headlineMedium) }; Spacer(Modifier.height(16.dp)); Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Spacer(Modifier.height(8.dp)); Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+
+@Composable
+fun FamilyAppRoot() {
+    val auth = Firebase.auth
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    var pendingUsername by rememberSaveable { mutableStateOf("") }
+
+    val user = currentUser
+    if (user == null) {
+        SignInScreen(
+            pendingUsername = pendingUsername,
+            onPendingUsernameChange = { pendingUsername = it },
+            onAuthSuccess = {}
+        )
+    } else {
+        key(user.uid) {
+            AuthenticatedFamilyContainer(
+                currentUser = user,
+                initialPendingUsername = pendingUsername,
+                onClearPendingUsername = { pendingUsername = "" }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedFamilyContainer(
+    currentUser: FirebaseUser,
+    initialPendingUsername: String,
+    onClearPendingUsername: () -> Unit
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember { CredentialManager.create(context) }
+
+    val viewModel: FamilyViewModel = viewModel(
+        key = currentUser.uid,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                FamilyViewModel(
+                    repository = FamilyRepository(db),
+                    currentUserId = currentUser.uid,
+                    initialPendingUsername = initialPendingUsername
+                )
+            }
+        }
+    )
+
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+
+    when (val state = profileState) {
+        is UiState.Loading -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = FamilyGreen)
+            }
+        }
+        is UiState.Error -> {
+            UsernameSetupScreen(
+                currentUser = currentUser,
+                initialUsername = initialPendingUsername,
+                isSaving = isSavingProfile,
+                errorMessage = state.message,
+                onConfirmUsername = { username, display ->
+                    viewModel.saveUsername(username, display) {
+                        onClearPendingUsername()
+                    }
+                },
+                onSignOut = {
+                    signOut(credentialManager, coroutineScope)
+                }
+            )
+        }
+        is UiState.Success -> {
+            val profile = state.data
+            if (profile == null || profile.username.isBlank()) {
+                UsernameSetupScreen(
+                    currentUser = currentUser,
+                    initialUsername = initialPendingUsername,
+                    isSaving = isSavingProfile,
+                    errorMessage = statusBanner,
+                    onConfirmUsername = { username, display ->
+                        viewModel.saveUsername(username, display) {
+                            onClearPendingUsername()
+                        }
+                    },
+                    onSignOut = {
+                        signOut(credentialManager, coroutineScope)
+                    }
+                )
+            } else {
+                FamilyMainScreen(
+                    viewModel = viewModel,
+                    googleEmail = currentUser.email,
+                    onSignOut = {
+                        signOut(credentialManager, coroutineScope)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FamilyMainScreen(
+    viewModel: FamilyViewModel,
+    googleEmail: String?,
+    onSignOut: () -> Unit
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(FamilyTab.FRIENDS) }
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val membersState by viewModel.membersState.collectAsStateWithLifecycle()
+    val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
+    val callsState by viewModel.callsState.collectAsStateWithLifecycle()
+    val updatesState by viewModel.updatesState.collectAsStateWithLifecycle()
+    val selectedConversationId by viewModel.selectedConversationId.collectAsStateWithLifecycle()
+    val selectedConversationTitle by viewModel.selectedConversationTitle.collectAsStateWithLifecycle()
+    val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
+    val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusBanner) {
+        statusBanner?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearBanner()
+        }
+    }
+
+    val profile = (profileState as? UiState.Success)?.data
+    val members = (membersState as? UiState.Success)?.data ?: emptyList()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Family ❤️",
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (profile != null) {
+                                Text(
+                                    text = "@${profile.username}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            },
+            bottomBar = {
+                NavigationBar {
+                    FamilyTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == tab,
+                            onClick = { selectedTab = tab },
+                            icon = {
+                                Icon(
+                                    imageVector = when (tab) {
+                                        FamilyTab.FRIENDS -> Icons.Default.Group
+                                        FamilyTab.CHATS -> Icons.AutoMirrored.Filled.Chat
+                                        FamilyTab.CALLS -> Icons.Default.Call
+                                        FamilyTab.UPDATES -> Icons.Default.SystemUpdate
+                                        FamilyTab.SETTINGS -> Icons.Default.Settings
+                                    },
+                                    contentDescription = tab.title
+                                )
+                            },
+                            label = { Text(tab.title) }
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when (selectedTab) {
+                    FamilyTab.FRIENDS -> FriendsTabContent(
+                        profile = profile,
+                        membersState = membersState,
+                        onAddMember = { username, display, rel, asPending ->
+                            viewModel.addMember(username, display, rel, asPending)
+                        },
+                        onApproveMember = { viewModel.approveMember(it) },
+                        onRemoveMember = { viewModel.removeMember(it) },
+                        onOpenChatWithMember = { member ->
+                            viewModel.selectConversation(member.username, member.displayName)
+                            selectedTab = FamilyTab.CHATS
+                        },
+                        onStartCallWithMember = { member, callType ->
+                            viewModel.startCall(member.displayName, member.relation, callType)
+                        }
+                    )
+
+                    FamilyTab.CHATS -> ChatsTabContent(
+                        members = members,
+                        messagesState = messagesState,
+                        selectedConversationId = selectedConversationId,
+                        selectedConversationTitle = selectedConversationTitle,
+                        onSelectConversation = { id, title ->
+                            viewModel.selectConversation(id, title)
+                        },
+                        onSendMessage = { text, type ->
+                            viewModel.sendMessage(text, type)
+                        },
+                        onStartCall = { name, rel, type ->
+                            viewModel.startCall(name, rel, type)
+                        },
+                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                    )
+
+                    FamilyTab.CALLS -> CallsTabContent(
+                        members = members,
+                        callsState = callsState,
+                        onStartCall = { name, rel, type ->
+                            viewModel.startCall(name, rel, type)
+                        },
+                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                    )
+
+                    FamilyTab.UPDATES -> UpdatesTabContent(
+                        updatesState = updatesState,
+                        onPostUpdate = { title, content, cat ->
+                            viewModel.postUpdate(title, content, cat)
+                        },
+                        onLikeUpdate = { viewModel.likeUpdate(it) },
+                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                    )
+
+                    FamilyTab.SETTINGS -> SettingsTabContent(
+                        profile = profile,
+                        googleEmail = googleEmail,
+                        isSaving = isSavingProfile,
+                        onSaveProfile = { user, display, status, family, notif ->
+                            viewModel.saveUsername(
+                                username = user,
+                                displayName = display,
+                                statusMessage = status,
+                                familyName = family,
+                                notificationsEnabled = notif
+                            )
+                        },
+                        onSignOut = onSignOut,
+                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                    )
+                }
+            }
+        }
+
+        // Full-screen Active Call Overlay when in a voice or video call
+        activeCall?.let { session ->
+            ActiveCallOverlay(
+                session = session,
+                onToggleMute = { viewModel.toggleCallMute() },
+                onToggleSpeaker = { viewModel.toggleCallSpeaker() },
+                onToggleVideo = { viewModel.toggleCallVideo() },
+                onEndCall = { duration -> viewModel.endCall(duration) }
+            )
+        }
+    }
+}

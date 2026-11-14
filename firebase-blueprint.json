@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's profile and family settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated user."
+        },
+        "username": {
+          "type": "string",
+          "description": "Unique family username chosen by the user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown to family members."
+        },
+        "statusMessage": {
+          "type": "string",
+          "description": "Short personal status message."
+        },
+        "familyName": {
+          "type": "string",
+          "description": "Name of the closed family group."
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether notifications are enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "displayName",
+        "statusMessage",
+        "familyName",
+        "notificationsEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "A member in the user's closed family group (up to 5 approved members).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated owner."
+        },
+        "username": {
+          "type": "string",
+          "description": "Username of the family member."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the family member."
+        },
+        "relation": {
+          "type": "string",
+          "description": "Family relationship label."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved", "pending"],
+          "description": "Approval status in the closed family group."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Online presence indicator."
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Hex color code for the member avatar."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "displayName",
+        "relation",
+        "status",
+        "isOnline",
+        "avatarColor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A message in a family conversation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated owner."
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Identifier of the conversation (e.g. family_group or member ID)."
+        },
+        "conversationTitle": {
+          "type": "string",
+          "description": "Display title of the conversation."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Name of the message sender."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text content."
+        },
+        "isFromMe": {
+          "type": "boolean",
+          "description": "Whether the message was sent by the current user."
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "checkin", "heart"],
+          "description": "Type of family message."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "conversationId",
+        "conversationTitle",
+        "senderName",
+        "text",
+        "isFromMe",
+        "messageType",
+        "createdAt"
+      ]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "A voice or video call record with a family member.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated owner."
+        },
+        "memberName": {
+          "type": "string",
+          "description": "Name of the family member or group called."
+        },
+        "memberRelation": {
+          "type": "string",
+          "description": "Relationship label of the family member."
+        },
+        "callType": {
+          "type": "string",
+          "enum": ["voice", "video"],
+          "description": "Voice or video call type."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["outgoing", "incoming", "missed"],
+          "description": "Direction/status of the call."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Call duration in seconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "memberName",
+        "memberRelation",
+        "callType",
+        "direction",
+        "durationSeconds",
+        "createdAt"
+      ]
+    },
+    "FamilyUpdate": {
+      "title": "FamilyUpdate",
+      "description": "A family news post, occasion announcement, or app update item.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated owner."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Name of the family member who posted the update."
+        },
+        "title": {
+          "type": "string",
+          "description": "Headline of the update."
+        },
+        "content": {
+          "type": "string",
+          "description": "Body text of the update."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["family_news", "occasion", "release"],
+          "description": "Update category."
+        },
+        "likesCount": {
+          "type": "integer",
+          "description": "Number of family hearts/likes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "authorName",
+        "title",
+        "content",
+        "category",
+        "likesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Stores per-user profile settings and chosen username."
+    },
+    "/family_members/{memberId}": {
+      "schema": "FamilyMember",
+      "description": "Stores members of the user's closed family group."
+    },
+    "/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Stores real-time family chat messages."
+    },
+    "/calls/{callId}": {
+      "schema": "CallRecord",
+      "description": "Stores voice and video call logs."
+    },
+    "/updates/{updateId}": {
+      "schema": "FamilyUpdate",
+      "description": "Stores family wall updates and release notes."
+    }
+  }
+}

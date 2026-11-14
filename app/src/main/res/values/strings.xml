@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Family</string>
+    <string name="family_title">Family ❤️</string>
+    <string name="sign_in_with_google">تسجيل الدخول باستخدام Google</string>
+    <string name="enter_username_label">اسم المستخدم (Username)</string>
+    <string name="enter_family_button">دخول إلى العائلة</string>
+    <string name="sign_out_button">تسجيل الخروج</string>
+</resources>
