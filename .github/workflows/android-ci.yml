@@ -51,6 +51,8 @@ jobs:
 
       - name: Prepare Release APK Assets
         run: |
+          VERSION_CODE=$((10 + GITHUB_RUN_NUMBER))
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/debug/app-debug.apk family-latest.apk
           cp app/build/outputs/apk/debug/app-debug.apk "Family-v1.0.${GITHUB_RUN_NUMBER}.apk"
 
@@ -72,7 +74,7 @@ jobs:
           body: |
             ### إصدار جديد من تطبيق Family ❤️ (v1.0.${{ github.run_number }})
             - **رقم الإصدار (`versionName`)**: `1.0.${{ github.run_number }}`
-            - **كود البناء (`versionCode`)**: `${{ 10 + github.run_number }}`
+            - **كود البناء (`versionCode`)**: `${{ env.VERSION_CODE }}`
             - **التوقيع الرقمي**: موقّع بنفس شهادة التوقيع الموحدة (`SHA-1: 1C:4E:4E:FC:5D:B2:AC:41:5B:83:30:E3:D1:2C:AA:69:C1:C9:6D:C2`) لضمان التحديث السلس فوق النسخة المثبتة دون فقدان البيانات وبنفس ربط تسجيل الدخول بحساب Google.
             - **طريقة التحديث**: سيقوم التطبيق بإشعارك تلقائياً بوجود هذا التحديث عند فتحه، أو يمكنك تحميل `family-latest.apk` وتثبيته مباشرةً.
           files: |
