@@ -451,7 +451,7 @@ class FamilyViewModel(
             _isCreatingBackup.value = false
             result.onSuccess { backup ->
                 _lastCreatedBackup.value = backup
-                _statusBanner.value = "تم إنشاء نسخة احتياطية كاملة (${backup.itemCount} عنصر) ✓"
+                _statusBanner.value = "تم إنشاء نسخة احتياطية كاملة (${backup.recordCount} عنصر) ✓"
             }.onFailure { err ->
                 _statusBanner.value = err.localizedMessage ?: "تعذر إنشاء النسخة الاحتياطية"
             }
@@ -499,7 +499,7 @@ class FamilyViewModel(
             isVideoEnabled = signal.callType == "video"
         )
         viewModelScope.launch {
-            repository.updateCallSignalStatus(signal.id, "answered")
+            repository.updateCallSignalStatus(signal.id, "accepted")
         }
     }
 

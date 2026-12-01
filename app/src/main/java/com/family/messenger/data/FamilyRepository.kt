@@ -541,8 +541,8 @@ class FamilyRepository(private val db: FirebaseFirestore) : FamilyDataSource {
             statusMessage = finalStatusMessage,
             familyName = finalFamilyName,
             notificationsEnabled = finalNotificationsEnabled,
-            notificationSoundUri = finalNotifSound,
-            callRingtoneUri = finalCallRingtone
+            notificationSoundUri = finalNotifSound.orEmpty(),
+            callRingtoneUri = finalCallRingtone.orEmpty()
         )
     }
 
@@ -657,12 +657,11 @@ class FamilyRepository(private val db: FirebaseFirestore) : FamilyDataSource {
             .document()
 
         val backupPayload = mapOf(
-            "backupId" to backupRef.id,
             "userId" to uid,
             "reason" to cleanReason,
-            "itemCount" to itemCount,
-            "payloadJson" to payloadJsonString,
-            "createdAt" to FieldValue.serverTimestamp()
+            "recordCount" to itemCount,
+            "backupDataJson" to payloadJsonString,
+            "backedUpAt" to FieldValue.serverTimestamp()
         )
 
         try {
@@ -676,11 +675,10 @@ class FamilyRepository(private val db: FirebaseFirestore) : FamilyDataSource {
 
         DataBackup(
             id = backupRef.id,
-            backupId = backupRef.id,
             userId = uid,
             reason = cleanReason,
-            itemCount = itemCount,
-            payloadJson = payloadJsonString
+            recordCount = itemCount,
+            backupDataJson = payloadJsonString
         )
     }
 
@@ -980,9 +978,9 @@ class FamilyRepository(private val db: FirebaseFirestore) : FamilyDataSource {
             statusMessage = cleanStatus,
             familyName = cleanFamily,
             notificationsEnabled = notificationsEnabled,
-            notificationSoundUri = resolvedNotifSound,
-            callRingtoneUri = resolvedCallRingtone,
-            fcmToken = resolvedFcmToken
+            notificationSoundUri = resolvedNotifSound.orEmpty(),
+            callRingtoneUri = resolvedCallRingtone.orEmpty(),
+            fcmToken = resolvedFcmToken.orEmpty()
         )
     }
 
@@ -1226,9 +1224,9 @@ class FamilyRepository(private val db: FirebaseFirestore) : FamilyDataSource {
             senderName = cleanMyName,
             text = cleanText,
             messageType = validType,
-            mediaUrl = cleanMediaUrl,
-            mediaFileName = cleanFileName,
-            mediaMimeType = cleanMimeType,
+            mediaUrl = cleanMediaUrl.orEmpty(),
+            mediaFileName = cleanFileName.orEmpty(),
+            mediaMimeType = cleanMimeType.orEmpty(),
             mediaSizeBytes = cleanSizeBytes ?: 0L,
             mediaDurationMs = cleanDurationMs ?: 0L
         )
@@ -1283,7 +1281,7 @@ class FamilyRepository(private val db: FirebaseFirestore) : FamilyDataSource {
             signalId = docRef.id,
             callerId = myUid,
             callerName = cleanCallerName,
-            callerPhoto = cleanPhoto,
+            callerPhoto = cleanPhoto.orEmpty(),
             calleeId = cleanCalleeId,
             calleeName = cleanCalleeName,
             callType = validType,
@@ -1297,8 +1295,9 @@ class FamilyRepository(private val db: FirebaseFirestore) : FamilyDataSource {
     ): Result<Unit> = runCatching {
         requireUserId()
         if (signalId.isBlank()) return@runCatching
-        val validStatus = if (status in listOf("ringing", "answered", "declined", "ended", "missed")) {
-            status
+        val normalizedStatus = if (status == "answered") "accepted" else status
+        val validStatus = if (normalizedStatus in listOf("ringing", "accepted", "declined", "ended")) {
+            normalizedStatus
         } else {
             "ended"
         }

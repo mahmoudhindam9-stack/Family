@@ -36,7 +36,7 @@ class FamilyFirebaseMessagingService : FirebaseMessagingService() {
                 id = data["signalId"] ?: "fcm_call_${System.currentTimeMillis()}",
                 callerId = data["callerId"] ?: "",
                 callerName = data["callerName"] ?: message.notification?.title ?: "عضو العائلة",
-                callerPhoto = data["callerPhoto"],
+                callerPhoto = data["callerPhoto"].orEmpty(),
                 calleeId = data["calleeId"] ?: "",
                 calleeName = data["calleeName"] ?: "",
                 callType = data["callType"] ?: "voice",

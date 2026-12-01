@@ -1292,7 +1292,7 @@ fun SettingsTabContent(
                             .testTag("backup_status_card")
                     ) {
                         Text(
-                            text = "آخر نسخة احتياطية محفوظة: ${lastCreatedBackup.backupId.take(12)} (${lastCreatedBackup.itemCount} عنصر)",
+                            text = "آخر نسخة احتياطية محفوظة: ${lastCreatedBackup.id.take(12)} (${lastCreatedBackup.recordCount} عنصر)",
                             style = MaterialTheme.typography.labelMedium,
                             color = FamilyGreen,
                             fontWeight = FontWeight.Bold,
