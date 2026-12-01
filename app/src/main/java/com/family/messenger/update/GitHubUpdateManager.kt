@@ -130,10 +130,11 @@ object GitHubUpdateManager {
     }
 
     fun normalizeRepoSlug(input: String): String {
-        var trimmed = input.trim()
+        var trimmed = input.trim().trim('/')
         trimmed = trimmed.removePrefix("https://github.com/")
             .removePrefix("http://github.com/")
             .removePrefix("github.com/")
+            .trim('/')
             .removeSuffix(".git")
             .trim('/')
         val parts = trimmed.split("/").filter { it.isNotBlank() }

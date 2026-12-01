@@ -14,50 +14,46 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.family.messenger.MainActivity
 import com.family.messenger.R
-import com.family.messenger.data.CallSignal
+import com.family.messenger.data.CallSession
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
-import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "FamilyRealtimeService"
-private const val SYNC_CHANNEL_ID = "family_realtime_sync_channel"
-private const val SYNC_NOTIFICATION_ID = 9001
+private const val FOREGROUND_CHANNEL_ID = "family_background_realtime_channel"
+private const val FOREGROUND_NOTIFICATION_ID = 8801
 
 /**
- * Lightweight real-time listener service that maintains Firestore snapshot listeners
- * for incoming messages and incoming calls even when the user closes or backgrounds the app UI.
- *
- * Ensures instant, live notifications in the Android status bar / notification shade
- * and immediate incoming-call ringing on the lock screen without relying solely on
- * external Cloud Function deployment.
+ * Persistent background foreground service that keeps Firestore real-time listeners alive
+ * for incoming messages and incoming voice/video call sessions even when the user closes
+ * or minimizes the Family app.
  */
 class FamilyRealtimeListenerService : Service() {
 
-    private var activeUid: String? = null
-    private var conversationsRegistration: ListenerRegistration? = null
-    private var callSignalsRegistration: ListenerRegistration? = null
-
-    private val observedConvSignatures = ConcurrentHashMap<String, String>()
-    private var hasInitializedConversations = false
-    private val notifiedRingingSignalIds = ConcurrentHashMap.newKeySet<String>()
+    private var activeUserId: String? = null
+    private var messagesListener: ListenerRegistration? = null
+    private var callSessionsListener: ListenerRegistration? = null
+    private val notifiedMessageIds = LinkedHashSet<String>()
+    private val notifiedCallSessionIds = LinkedHashSet<String>()
+    private var initialMessagesLoaded = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        FamilyNotificationManager.ensureNotificationChannels(applicationContext)
+        ensureForegroundChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SERVICE) {
-            teardownListeners()
+            stopRealtimeListeners()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        promoteToForeground()
+        startAsForegroundService()
 
         val uid = intent?.getStringExtra(EXTRA_USER_ID)?.takeIf { it.isNotBlank() }
             ?: try {
@@ -66,200 +62,191 @@ class FamilyRealtimeListenerService : Service() {
                 null
             }
 
-        if (!uid.isNullOrBlank()) {
-            ensureListenersForUser(uid)
+        if (!uid.isNullOrBlank() && uid != activeUserId) {
+            attachRealtimeListeners(uid)
         }
 
         return START_STICKY
     }
 
     override fun onDestroy() {
-        teardownListeners()
+        stopRealtimeListeners()
         super.onDestroy()
     }
 
-    private fun promoteToForeground() {
+    private fun startAsForegroundService() {
+        ensureForegroundChannel()
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification: Notification = NotificationCompat.Builder(this, FOREGROUND_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle("تطبيق Family متصل في الخلفية")
+            .setContentText("جاهز لاستقبال الرسائل والمكالمات العائلية الفورية")
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setContentIntent(pendingIntent)
+            .build()
+
         try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
-                val channel = NotificationChannel(
-                    SYNC_CHANNEL_ID,
-                    "الاتصال اللحظي للعائلة",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "يبقي التطبيق متصلاً لاستقبال الرسائل والمكالمات الواردة فورياً"
-                    setShowBadge(false)
-                    setSound(null, null)
-                    enableVibration(false)
-                    lockscreenVisibility = Notification.VISIBILITY_SECRET
-                }
-                nm.createNotificationChannel(channel)
-            }
-
-            val openIntent = Intent(this, MainActivity::class.java).apply {
-                this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingOpen = PendingIntent.getActivity(
-                this,
-                0,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notification = NotificationCompat.Builder(this, SYNC_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.sym_action_chat)
-                .setContentTitle("Family متصل الآن")
-                .setContentText("استقبال الرسائل والمكالمات العائلية الفورية نشط")
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setCategory(NotificationCompat.CATEGORY_SERVICE)
-                .setOngoing(true)
-                .setSilent(true)
-                .setContentIntent(pendingOpen)
-                .build()
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
-                    SYNC_NOTIFICATION_ID,
+                    FOREGROUND_NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 )
             } else {
-                startForeground(SYNC_NOTIFICATION_ID, notification)
+                startForeground(FOREGROUND_NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Foreground promotion fallback: ${e.message}")
+            Log.w(TAG, "Foreground service start fallback: ${e.message}")
         }
     }
 
-    private fun ensureListenersForUser(uid: String) {
-        if (activeUid == uid && conversationsRegistration != null && callSignalsRegistration != null) {
-            return
+    private fun ensureForegroundChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            FOREGROUND_CHANNEL_ID,
+            "الاتصال الفوري في الخلفية",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "يبقي تطبيق Family متصلاً لاستقبال الرسائل والمكالمات فورياً حتى عند إغلاق التطبيق"
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
         }
-        teardownListeners()
-        activeUid = uid
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun attachRealtimeListeners(userId: String) {
+        stopRealtimeListeners()
+        activeUserId = userId
+        initialMessagesLoaded = false
 
         val db = try {
-            FirebaseFirestore.getInstance(applicationContext.getString(R.string.firestore_database_id))
+            FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
         } catch (e: Exception) {
-            Log.w(TAG, "Unable to attach background Firestore listeners: ${e.message}")
+            Log.w(TAG, "Firestore unavailable in background service: ${e.message}")
             return
         }
 
-        // 1. Real-time listener for incoming messages across all user conversations
-        conversationsRegistration = db.collection("conversations")
-            .whereArrayContains("participantIds", uid)
+        // 1. Real-time incoming call session listener (works when app is in background or screen is locked)
+        callSessionsListener = db.collection("call_sessions")
+            .whereArrayContains("participantUids", userId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
-
-                if (!hasInitializedConversations) {
-                    for (doc in snapshot.documents) {
-                        val lastSender = doc.getString("lastSenderId").orEmpty()
-                        val lastMsg = doc.getString("lastMessage").orEmpty()
-                        val ts = doc.getTimestamp("lastMessageAt")?.seconds ?: 0L
-                        observedConvSignatures[doc.id] = "$lastSender:$ts:$lastMsg"
+                val ringingForMe = snapshot.documents.mapNotNull { doc ->
+                    val status = doc.getString("status") ?: ""
+                    val calleeUid = doc.getString("calleeUid") ?: ""
+                    if (status == "ringing" && calleeUid == userId) {
+                        val participants = (doc.get("participantUids") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            .orEmpty()
+                        CallSession(
+                            id = doc.id,
+                            callerUid = doc.getString("callerUid") ?: "",
+                            callerName = doc.getString("callerName") ?: "فرد من العائلة",
+                            callerUsername = doc.getString("callerUsername") ?: "",
+                            calleeUid = calleeUid,
+                            calleeName = doc.getString("calleeName") ?: "",
+                            calleeUsername = doc.getString("calleeUsername") ?: "",
+                            memberRelation = doc.getString("memberRelation") ?: "العائلة",
+                            participantUids = participants,
+                            callType = doc.getString("callType") ?: "voice",
+                            status = status,
+                            callerVideoEnabled = doc.getBoolean("callerVideoEnabled") ?: false,
+                            calleeVideoEnabled = doc.getBoolean("calleeVideoEnabled") ?: false,
+                            callerCameraFacing = doc.getString("callerCameraFacing") ?: "front",
+                            calleeCameraFacing = doc.getString("calleeCameraFacing") ?: "front",
+                            offerSdp = doc.getString("offerSdp") ?: "",
+                            answerSdp = doc.getString("answerSdp") ?: "",
+                            endedByUid = doc.getString("endedByUid") ?: "",
+                            endedByName = doc.getString("endedByName") ?: "",
+                            createdAt = doc.getTimestamp("createdAt"),
+                            updatedAt = doc.getTimestamp("updatedAt")
+                        )
+                    } else {
+                        null
                     }
-                    hasInitializedConversations = true
-                    return@addSnapshotListener
                 }
 
-                for (doc in snapshot.documents) {
-                    val convId = doc.id
-                    val lastSender = doc.getString("lastSenderId").orEmpty()
-                    val lastMsg = doc.getString("lastMessage").orEmpty()
-                    val ts = doc.getTimestamp("lastMessageAt")?.seconds ?: 0L
-                    val newSig = "$lastSender:$ts:$lastMsg"
-                    val prevSig = observedConvSignatures.put(convId, newSig)
-
-                    if (prevSig != null && prevSig != newSig && lastSender.isNotBlank() && lastSender != uid && lastMsg.isNotBlank()) {
-                        // Do not duplicate notification if user is currently viewing this exact conversation in foreground
-                        val activeForegroundPeer = FamilyNotificationManager.activeForegroundPeerUid
-                        if (activeForegroundPeer == lastSender && FamilyNotificationManager.isAppInForeground) {
-                            continue
-                        }
-
-                        @Suppress("UNCHECKED_CAST")
-                        val namesMap = doc.get("participantNames") as? Map<String, String>
-                        val senderName = namesMap?.get(lastSender)?.takeIf { it.isNotBlank() } ?: "رسالة عائلية جديدة"
-
-                        FamilyNotificationManager.showIncomingMessageNotification(
+                if (ringingForMe.isEmpty()) {
+                    FamilyNotificationManager.cancelIncomingCallNotification(applicationContext)
+                } else {
+                    val latest = ringingForMe.first()
+                    if (notifiedCallSessionIds.add(latest.id)) {
+                        FamilyNotificationManager.showIncomingCallNotification(
                             context = applicationContext,
-                            senderName = senderName,
-                            messageText = lastMsg,
-                            conversationId = convId,
-                            dedupKey = "$convId:$ts:${lastMsg.hashCode()}"
+                            session = latest,
+                            notificationsEnabled = true
                         )
                     }
                 }
             }
 
-        // 2. Real-time listener for incoming voice/video calls
-        callSignalsRegistration = db.collection("call_signals")
-            .whereEqualTo("calleeId", uid)
+        // 2. Real-time incoming messages listener (triggers status-bar & heads-up notification immediately)
+        messagesListener = db.collection("messages")
+            .whereEqualTo("userId", userId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
 
-                val activeRingingIds = mutableSetOf<String>()
-                for (doc in snapshot.documents) {
-                    val status = doc.getString("status").orEmpty()
-                    val signalId = doc.id
-                    if (status == "ringing") {
-                        activeRingingIds.add(signalId)
-                        if (notifiedRingingSignalIds.add(signalId)) {
-                            val signal = CallSignal(
-                                id = signalId,
-                                signalId = signalId,
-                                callerId = doc.getString("callerId").orEmpty(),
-                                callerName = doc.getString("callerName").orEmpty().ifBlank { "عضو العائلة" },
-                                callerPhoto = doc.getString("callerPhoto").orEmpty(),
-                                calleeId = uid,
-                                calleeName = doc.getString("calleeName").orEmpty(),
-                                callType = doc.getString("callType").orEmpty().ifBlank { "voice" },
-                                status = "ringing"
-                            )
-                            FamilyNotificationManager.showIncomingCallNotification(
-                                context = applicationContext,
-                                signal = signal
-                            )
-                        }
-                    } else {
-                        if (notifiedRingingSignalIds.remove(signalId)) {
-                            FamilyNotificationManager.cancelCallNotification(applicationContext, signalId)
-                        }
+                if (!initialMessagesLoaded) {
+                    snapshot.documents.forEach { doc ->
+                        notifiedMessageIds.add(doc.id)
                     }
+                    initialMessagesLoaded = true
+                    return@addSnapshotListener
                 }
 
-                // Cancel notifications for any signals that are no longer ringing
-                val staleIds = notifiedRingingSignalIds.filter { it !in activeRingingIds }
-                for (staleId in staleIds) {
-                    notifiedRingingSignalIds.remove(staleId)
-                    FamilyNotificationManager.cancelCallNotification(applicationContext, staleId)
+                for (change in snapshot.documentChanges) {
+                    if (change.type == DocumentChange.Type.ADDED) {
+                        val doc = change.document
+                        if (!notifiedMessageIds.add(doc.id)) continue
+                        val isFromMe = doc.getBoolean("isFromMe") ?: true
+                        if (isFromMe) continue
+                        val convId = doc.getString("conversationId") ?: "family_group"
+                        val senderName = doc.getString("senderName") ?: "رسالة عائلية"
+                        val text = doc.getString("text") ?: "رسالة جديدة"
+                        FamilyNotificationManager.showIncomingMessageNotification(
+                            context = applicationContext,
+                            conversationId = convId,
+                            senderName = senderName,
+                            messageText = text,
+                            notificationsEnabled = true
+                        )
+                    }
                 }
             }
     }
 
-    private fun teardownListeners() {
-        activeUid = null
-        hasInitializedConversations = false
-        observedConvSignatures.clear()
-        notifiedRingingSignalIds.clear()
-
+    private fun stopRealtimeListeners() {
+        activeUserId = null
         try {
-            conversationsRegistration?.remove()
+            callSessionsListener?.remove()
         } catch (_: Exception) {
         }
-        conversationsRegistration = null
+        callSessionsListener = null
 
         try {
-            callSignalsRegistration?.remove()
+            messagesListener?.remove()
         } catch (_: Exception) {
         }
-        callSignalsRegistration = null
+        messagesListener = null
     }
 
     companion object {
-        const val ACTION_START_SERVICE = "com.family.messenger.ACTION_START_REALTIME_SYNC"
-        const val ACTION_STOP_SERVICE = "com.family.messenger.ACTION_STOP_REALTIME_SYNC"
+        const val ACTION_START_SERVICE = "com.family.messenger.ACTION_START_REALTIME_SERVICE"
+        const val ACTION_STOP_SERVICE = "com.family.messenger.ACTION_STOP_REALTIME_SERVICE"
         const val EXTRA_USER_ID = "extra_user_id"
 
         fun startForUser(context: Context, userId: String) {
@@ -276,10 +263,7 @@ class FamilyRealtimeListenerService : Service() {
                     appContext.startService(intent)
                 }
             } catch (e: Exception) {
-                try {
-                    appContext.startService(intent)
-                } catch (_: Exception) {
-                }
+                Log.w(TAG, "Could not start FamilyRealtimeListenerService: ${e.message}")
             }
         }
 

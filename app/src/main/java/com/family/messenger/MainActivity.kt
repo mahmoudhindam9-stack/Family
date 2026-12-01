@@ -147,6 +147,23 @@ private fun AuthenticatedFamilyContainer(
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        com.family.messenger.notifications.FamilyRealtimeListenerService.startForUser(context, currentUser.uid)
+    }
+
+    LaunchedEffect(currentUser.uid) {
+        com.family.messenger.notifications.FamilyNotificationManager.ensureNotificationChannels(context)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            com.family.messenger.notifications.FamilyRealtimeListenerService.startForUser(context, currentUser.uid)
+        }
+    }
+
     val viewModel: FamilyViewModel = viewModel(
         key = currentUser.uid,
         factory = viewModelFactory {

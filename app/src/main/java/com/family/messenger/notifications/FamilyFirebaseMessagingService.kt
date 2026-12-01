@@ -1,7 +1,8 @@
 package com.family.messenger.notifications
 
 import android.util.Log
-import com.family.messenger.data.CallSignal
+import com.family.messenger.R
+import com.family.messenger.data.CallSession
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -9,59 +10,70 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 private const val TAG = "FamilyFCMService"
-private const val DATABASE_ID = "ai-studio-android-family-b0b37794-9790-44ab-9c64-7eda5c978db2"
 
+/**
+ * Handles background and lock-screen Firebase Cloud Messaging payloads for:
+ * 1. Incoming private/family chat messages (`type = "message"`).
+ * 2. Incoming voice and video calls (`type = "call"`).
+ */
 class FamilyFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        FamilyNotificationManager.saveFcmToken(applicationContext, token)
+        val uid = try {
+            FirebaseAuth.getInstance().currentUser?.uid
+        } catch (_: Exception) {
+            null
+        } ?: return
+
         try {
-            val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-            val db = FirebaseFirestore.getInstance(DATABASE_ID)
-            db.collection("users").document(uid)
+            val db = FirebaseFirestore.getInstance(
+                applicationContext.getString(R.string.firestore_database_id)
+            )
+            db.collection("users")
+                .document(uid)
                 .set(mapOf("fcmToken" to token), SetOptions.merge())
         } catch (e: Exception) {
-            Log.w(TAG, "Deferred FCM token sync until next authenticated session: ${e.message}")
+            Log.w(TAG, "Could not persist FCM token right now", e)
         }
     }
 
-    override fun onMessageReceived(message: RemoteMessage) {
-        super.onMessageReceived(message)
-        val data = message.data
-        val eventType = data["type"] ?: "message"
+    override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        super.onMessageReceived(remoteMessage)
+        val data = remoteMessage.data
+        val type = data["type"] ?: if (remoteMessage.notification != null) "message" else return
 
-        if (eventType == "call") {
-            val signal = CallSignal(
-                id = data["signalId"] ?: "fcm_call_${System.currentTimeMillis()}",
-                callerId = data["callerId"] ?: "",
-                callerName = data["callerName"] ?: message.notification?.title ?: "عضو العائلة",
-                callerPhoto = data["callerPhoto"].orEmpty(),
-                calleeId = data["calleeId"] ?: "",
-                calleeName = data["calleeName"] ?: "",
-                callType = data["callType"] ?: "voice",
-                status = data["status"] ?: "ringing"
-            )
-            if (signal.status == "ringing") {
-                FamilyNotificationManager.showIncomingCallNotification(applicationContext, signal)
-            } else {
-                FamilyNotificationManager.cancelCallNotification(applicationContext, signal.id)
+        when (type) {
+            "call" -> {
+                val sessionId = data["sessionId"] ?: data["signalId"] ?: "fcm_call_${System.currentTimeMillis()}"
+                val callerUid = data["callerUid"] ?: data["callerId"] ?: ""
+                val callerName = data["callerName"] ?: remoteMessage.notification?.title ?: "فرد من العائلة"
+                val callType = data["callType"] ?: "voice"
+                val session = CallSession(
+                    id = sessionId,
+                    callerUid = callerUid,
+                    callerName = callerName,
+                    callType = callType,
+                    status = "ringing"
+                )
+                FamilyNotificationManager.showIncomingCallNotification(
+                    context = applicationContext,
+                    session = session,
+                    notificationsEnabled = true
+                )
             }
-        } else {
-            val senderName = data["senderName"]
-                ?: message.notification?.title
-                ?: "رسالة جديدة"
-            val text = data["text"]
-                ?: message.notification?.body
-                ?: "لديك رسالة جديدة في تطبيق العائلة"
-            val conversationId = data["conversationId"] ?: "general"
-
-            FamilyNotificationManager.showIncomingMessageNotification(
-                context = applicationContext,
-                senderName = senderName,
-                messageText = text,
-                conversationId = conversationId
-            )
+            else -> {
+                val conversationId = data["conversationId"] ?: "family_group"
+                val senderName = data["senderName"] ?: remoteMessage.notification?.title ?: "رسالة عائلية"
+                val text = data["text"] ?: remoteMessage.notification?.body ?: "لديك رسالة جديدة"
+                FamilyNotificationManager.showIncomingMessageNotification(
+                    context = applicationContext,
+                    conversationId = conversationId,
+                    senderName = senderName,
+                    messageText = text,
+                    notificationsEnabled = true
+                )
+            }
         }
     }
 }
