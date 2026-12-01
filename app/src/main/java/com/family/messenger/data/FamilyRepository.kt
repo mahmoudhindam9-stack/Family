@@ -189,7 +189,7 @@ class FamilyRepository(private val db: FirebaseFirestore) {
         statusMessage: String = "متاح للعائلة ❤️",
         familyName: String = "عائلتي ❤️",
         notificationsEnabled: Boolean = true,
-        seedStarterDataIfNew: Boolean = true
+        seedStarterDataIfNew: Boolean = false
     ): Result<UserProfile> = runCatching {
         val uid = requireUserId()
         val cleanUsername = username.trim().take(40).let { if (it.length < 2) "${it}_1" else it }
@@ -226,11 +226,7 @@ class FamilyRepository(private val db: FirebaseFirestore) {
                 handleFirestoreError(e, OperationType.CREATE, docRef.path)
                 throw e
             }
-
-            if (seedStarterDataIfNew) {
-                seedInitialFamilySpace(uid, cleanDisplay)
-            }
-        } else {
+} else {
             val updatePayload = mapOf(
                 "username" to cleanUsername,
                 "displayName" to cleanDisplay,
@@ -258,115 +254,6 @@ class FamilyRepository(private val db: FirebaseFirestore) {
             familyName = cleanFamily,
             notificationsEnabled = notificationsEnabled
         )
-    }
-
-    private suspend fun seedInitialFamilySpace(uid: String, userDisplayName: String) {
-        try {
-            val existingMembers = db.collection("family_members")
-                .whereEqualTo("userId", uid)
-                .get()
-                .await()
-            if (!existingMembers.isEmpty) return
-
-            // Add 2 approved starter family members and 1 pending request
-            val starterMembers = listOf(
-                mapOf(
-                    "userId" to uid,
-                    "username" to "mom_family",
-                    "displayName" to "ست الحبايب (أمي)",
-                    "relation" to "الأم",
-                    "status" to "approved",
-                    "isOnline" to true,
-                    "avatarColor" to "#D81B60",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "username" to "dad_family",
-                    "displayName" to "والدي الغالي (أبي)",
-                    "relation" to "الأب",
-                    "status" to "approved",
-                    "isOnline" to true,
-                    "avatarColor" to "#167C63",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "username" to "ahmed_bro",
-                    "displayName" to "أحمد",
-                    "relation" to "الأخ",
-                    "status" to "pending",
-                    "isOnline" to false,
-                    "avatarColor" to "#1E88E5",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            for (member in starterMembers) {
-                db.collection("family_members").document().set(member).await()
-            }
-
-            // Add welcome messages in Family Group
-            val welcomeMessages = listOf(
-                mapOf(
-                    "userId" to uid,
-                    "conversationId" to "family_group",
-                    "conversationTitle" to "محادثة العائلة ❤️",
-                    "senderName" to "ست الحبايب (أمي)",
-                    "text" to "نورت بيتك وعائلتك يا $userDisplayName ❤️ طمنا عليك دايمًا!",
-                    "isFromMe" to false,
-                    "messageType" to "text",
-                    "createdAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "conversationId" to "family_group",
-                    "conversationTitle" to "محادثة العائلة ❤️",
-                    "senderName" to "والدي الغالي (أبي)",
-                    "text" to "أهلاً بك في مساحة العائلة الخاصة. تجمعنا المودة والاطمئنان.",
-                    "isFromMe" to false,
-                    "messageType" to "checkin",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            for (msg in welcomeMessages) {
-                db.collection("messages").document().set(msg).await()
-            }
-
-            // Add starter family update & release info
-            val starterUpdates = listOf(
-                mapOf(
-                    "userId" to uid,
-                    "authorName" to "ست الحبايب (أمي)",
-                    "title" to "تجمع الغداء العائلي يوم الجمعة",
-                    "content" to "في انتظاركم جميعًا يوم الجمعة القادم بعد الصلاة، لا تتأخروا ❤️",
-                    "category" to "occasion",
-                    "likesCount" to 3L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "authorName" to "نظام Family",
-                    "title" to "الإصدار 1.0.0 — متصل ومؤمّن",
-                    "content" to "تم ربط حساب Google وقاعدة بيانات العائلة الفورية بنجاح مع حماية كاملة لأفراد الأسرة (بحد أقصى 5 أعضاء معتمدين).",
-                    "category" to "release",
-                    "likesCount" to 5L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            for (upd in starterUpdates) {
-                db.collection("updates").document().set(upd).await()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Non-fatal if seeding encounters an issue
-            handleFirestoreError(e, OperationType.WRITE, "seedInitialFamilySpace")
-        }
     }
 
     suspend fun addFamilyMember(
