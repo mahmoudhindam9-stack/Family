@@ -267,10 +267,31 @@ fun SignInScreen(
                 )
 
                 Text(
-                    text = "مساحة خاصة وآمنة تجمع أفراد الأسرة.\nسجّل دخولك بحساب Google وسيتم إنشاء ملفك الشخصي تلقائياً باستخدام اسمك الظاهر.",
+                    text = "مساحة خاصة وآمنة تجمع أفراد الأسرة.\nسجّل دخولك بضغطة واحدة بحساب جوجل الموجود على تليفونك واكتب اسم المستخدم للدخول فوراً.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
+                )
+
+                OutlinedTextField(
+                    value = pendingUsername,
+                    onValueChange = {
+                        onPendingUsernameChange(it)
+                        errorMessage = null
+                    },
+                    label = { Text("اسم المستخدم (اختياري الآن أو بعد اختيار الحساب)") },
+                    placeholder = { Text("مثال: mahmoud") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("login_username_input")
                 )
 
                 if (errorMessage != null) {

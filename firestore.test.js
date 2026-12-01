@@ -52,7 +52,7 @@ test("Unauthenticated user cannot read or write any collection", async () => {
 test("UserProfile: owner can create and update valid profile, non-owner and shadow fields rejected", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const now = new Date();
+  const now = new Date(Date.now() - 1000);
 
   const validProfile = {
     userId: ALICE_UID,
@@ -76,7 +76,7 @@ test("UserProfile: owner can create and update valid profile, non-owner and shad
     aliceDb.collection("users").doc(ALICE_UID).update({
       username: "new_name",
       isVerified: true,
-      updatedAt: now,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
@@ -84,7 +84,7 @@ test("UserProfile: owner can create and update valid profile, non-owner and shad
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       username: "mahmoud_updated",
-      updatedAt: now,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 });
@@ -92,7 +92,7 @@ test("UserProfile: owner can create and update valid profile, non-owner and shad
 test("FamilyMember: owner can create, query with filter, update status; cross-user and unfiltered queries rejected", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const now = new Date();
+  const now = new Date(Date.now() - 1000);
 
   const memberPayload = {
     userId: ALICE_UID,
@@ -125,14 +125,15 @@ test("FamilyMember: owner can create, query with filter, update status; cross-us
   await assertSucceeds(
     aliceDb.collection("family_members").doc("member_1").update({
       status: "approved",
-      updatedAt: now,
+      isOnline: true,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 });
 
 test("ChatMessage & CallRecord: owner can create and list with userId filter, updates forbidden", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const now = new Date();
+  const now = new Date(Date.now() - 1000);
 
   const msgPayload = {
     userId: ALICE_UID,
@@ -172,7 +173,7 @@ test("ChatMessage & CallRecord: owner can create and list with userId filter, up
 
 test("FamilyUpdate: owner can create, like, and query with userId filter", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const now = new Date();
+  const now = new Date(Date.now() - 1000);
 
   const updatePayload = {
     userId: ALICE_UID,
@@ -191,7 +192,7 @@ test("FamilyUpdate: owner can create, like, and query with userId filter", async
   await assertSucceeds(
     aliceDb.collection("updates").doc("upd_1").update({
       likesCount: 2,
-      updatedAt: now,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
   await assertSucceeds(

@@ -1,16 +1,19 @@
 package com.family.messenger.data
 
 import android.util.Log
+import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
+@Keep
 @IgnoreExtraProperties
 data class UserProfile(
     @DocumentId val id: String = "",
@@ -24,6 +27,7 @@ data class UserProfile(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class FamilyMember(
     @DocumentId val id: String = "",
@@ -32,12 +36,15 @@ data class FamilyMember(
     val displayName: String = "",
     val relation: String = "عضو العائلة",
     val status: String = "approved", // "approved" or "pending"
+    @get:PropertyName("isOnline")
+    @PropertyName("isOnline")
     val isOnline: Boolean = true,
     val avatarColor: String = "#167C63",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class ChatMessage(
     @DocumentId val id: String = "",
@@ -46,11 +53,14 @@ data class ChatMessage(
     val conversationTitle: String = "محادثة العائلة ❤️",
     val senderName: String = "",
     val text: String = "",
+    @get:PropertyName("isFromMe")
+    @PropertyName("isFromMe")
     val isFromMe: Boolean = true,
     val messageType: String = "text", // "text", "checkin", "heart"
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class CallRecord(
     @DocumentId val id: String = "",
@@ -63,6 +73,7 @@ data class CallRecord(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
 @IgnoreExtraProperties
 data class FamilyUpdate(
     @DocumentId val id: String = "",

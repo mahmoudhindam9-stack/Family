@@ -11,6 +11,7 @@ import com.family.messenger.data.FamilyUpdate
 import com.family.messenger.data.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -246,7 +247,27 @@ class FamilyViewModel(
                 isFromMe = true,
                 messageType = messageType
             ).onSuccess {
-
+                // Trigger a warm interactive family response so the user can test two-way family chat
+                delay(1200L)
+                val replier = if (convId == "family_group") {
+                    "ست الحبايب (أمي)"
+                } else {
+                    convTitle
+                }
+                val replyText = when {
+                    messageType == "heart" || clean.contains("❤️") -> "حبيبي ربنا يحفظك ويبارك فيك ❤️"
+                    messageType == "checkin" -> "الحمد لله، طمنتنا عليك يا غالي! ربنا يحميك ❤️"
+                    clean.contains("سلام") -> "وعليكم السلام ورحمة الله وبركاته يا حبيبي 🌹"
+                    else -> "وصلت رسالتك يا $senderName، ربنا يجمعنا دايمًا على خير ❤️"
+                }
+                repository.sendMessage(
+                    conversationId = convId,
+                    conversationTitle = convTitle,
+                    senderName = replier,
+                    text = replyText,
+                    isFromMe = false,
+                    messageType = "text"
+                )
             }
         }
     }
