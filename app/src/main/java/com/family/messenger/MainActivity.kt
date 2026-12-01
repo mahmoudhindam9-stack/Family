@@ -526,7 +526,7 @@ fun FamilyMainScreen(
                             directoryUsers = directoryUsers,
                             callsState = callsState,
                             onStartCall = { name, rel, type, peerUid ->
-                                viewModel.startCall(name, rel, type, peerUid)
+                                requestStartCall(name, rel, type, peerUid)
                             },
                             onBackToChats = { selectedTab = FamilyTab.CHATS }
                         )
