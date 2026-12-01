@@ -1,6 +1,6 @@
 const admin = require("firebase-admin");
 const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
-const { getFirestore } = require("firebase-admin/firestore");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 
 admin.initializeApp();
 
@@ -27,7 +27,7 @@ async function sendToUser(uid, data) {
     const code = error && error.code;
     if (code === "messaging/registration-token-not-registered" ||
         code === "messaging/invalid-registration-token") {
-      await user.ref.update({ fcmToken: admin.firestore.FieldValue.delete() });
+      await user.ref.update({ fcmToken: FieldValue.delete() });
       return;
     }
     console.error("FCM delivery failed", { uid, code, message: error.message });
