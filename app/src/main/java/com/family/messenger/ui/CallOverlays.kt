@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -266,13 +265,22 @@ fun ActiveCallOverlay(
     val secs = session.elapsedSeconds % 60
     val timerFormatted = String.format(Locale.US, "%02d:%02d", mins, secs)
 
-    val hasRemoteVideo by (webRtcManager?.hasRemoteVideo?.collectAsStateWithLifecycle()
-        ?: remember { mutableStateOf(false) })
-    val iceState by (webRtcManager?.iceConnectionState?.collectAsStateWithLifecycle()
-        ?: remember { mutableStateOf("connecting") })
+    val rtc = webRtcManager
+    val hasRemoteVideo = if (rtc != null) {
+        rtc.hasRemoteVideo.collectAsStateWithLifecycle().value
+    } else {
+        false
+    }
+    val iceState = if (rtc != null) {
+        rtc.iceConnectionState.collectAsStateWithLifecycle().value
+    } else {
+        "connecting"
+    }
 
-    val showRemoteVideo = isCallRunning && session.isRemoteVideoEnabled && webRtcManager != null && hasRemoteVideo
-    val showLocalVideo = isCallRunning && session.isVideoEnabled && webRtcManager != null
+    val wantsRemoteVideo = isCallRunning && session.isRemoteVideoEnabled && hasRemoteVideo
+    val wantsLocalVideo = isCallRunning && session.isVideoEnabled
+    val showRemoteVideo = rtc != null && wantsRemoteVideo
+    val showLocalVideo = rtc != null && wantsLocalVideo
 
     Box(
         modifier = Modifier
@@ -364,14 +372,14 @@ fun ActiveCallOverlay(
             }
         } else {
             // 1. Full-screen Video Layer (Remote video when active, or Local camera full-screen while remote video is off)
-            if (showRemoteVideo && webRtcManager != null) {
+            if (rtc != null && wantsRemoteVideo) {
                 RemoteVideoSurface(
-                    webRtcManager = webRtcManager,
+                    webRtcManager = rtc,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else if (showLocalVideo && webRtcManager != null) {
+            } else if (rtc != null && wantsLocalVideo) {
                 LocalVideoSurface(
-                    webRtcManager = webRtcManager,
+                    webRtcManager = rtc,
                     isFrontCamera = session.isFrontCamera,
                     isOverlay = false,
                     modifier = Modifier.fillMaxSize()
@@ -491,7 +499,7 @@ fun ActiveCallOverlay(
                     }
 
                     // Local self-preview PiP when remote video is full-screen
-                    if (showRemoteVideo && showLocalVideo && webRtcManager != null) {
+                    if (rtc != null && wantsRemoteVideo && wantsLocalVideo) {
                         Spacer(modifier = Modifier.width(12.dp))
                         Card(
                             shape = RoundedCornerShape(18.dp),
@@ -501,7 +509,7 @@ fun ActiveCallOverlay(
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 LocalVideoSurface(
-                                    webRtcManager = webRtcManager,
+                                    webRtcManager = rtc,
                                     isFrontCamera = session.isFrontCamera,
                                     isOverlay = true,
                                     modifier = Modifier.fillMaxSize()
