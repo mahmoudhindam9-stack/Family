@@ -1,9 +1,14 @@
 package com.family.messenger
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,6 +38,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +52,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,11 +63,13 @@ import com.family.messenger.auth.SignInScreen
 import com.family.messenger.auth.authStateFlow
 import com.family.messenger.auth.signOut
 import com.family.messenger.data.FamilyRepository
+import com.family.messenger.notifications.FamilyNotificationManager
 import com.family.messenger.ui.ActiveCallOverlay
 import com.family.messenger.ui.CallsTabContent
 import com.family.messenger.ui.ChatsTabContent
 import com.family.messenger.ui.FamilyViewModel
 import com.family.messenger.ui.FriendsTabContent
+import com.family.messenger.ui.IncomingCallAlertBanner
 import com.family.messenger.ui.SettingsTabContent
 import com.family.messenger.ui.UiState
 import com.family.messenger.ui.UpdatesTabContent
@@ -92,6 +101,8 @@ private enum class FamilyTab(val title: String, val tag: String) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FamilyNotificationManager.ensureNotificationChannels(applicationContext)
+        FamilyNotificationManager.clearUnreadBadgeCount(applicationContext)
         enableEdgeToEdge()
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -132,6 +143,26 @@ private fun AuthenticatedFamilyContainer(
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
 
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        FamilyNotificationManager.ensureNotificationChannels(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                try {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
     val viewModel: FamilyViewModel = viewModel(
         key = currentUser.uid,
         factory = viewModelFactory {
@@ -170,11 +201,13 @@ fun FamilyMainScreen(
     googlePhotoUrl: String?,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(FamilyTab.CHATS) }
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val directoryState by viewModel.directoryState.collectAsStateWithLifecycle()
     val conversationsState by viewModel.conversationsState.collectAsStateWithLifecycle()
     val activeMessagesState by viewModel.activeMessagesState.collectAsStateWithLifecycle()
+    val incomingCalls by viewModel.incomingCallsState.collectAsStateWithLifecycle()
     val selectedPeer by viewModel.selectedPeer.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val callsState by viewModel.callsState.collectAsStateWithLifecycle()
@@ -182,7 +215,10 @@ fun FamilyMainScreen(
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
     val isSendingMessage by viewModel.isSendingMessage.collectAsStateWithLifecycle()
+    val isCreatingBackup by viewModel.isCreatingBackup.collectAsStateWithLifecycle()
+    val lastCreatedBackup by viewModel.lastCreatedBackup.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val pendingCallAction by FamilyNotificationManager.pendingCallAction.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
@@ -194,6 +230,73 @@ fun FamilyMainScreen(
 
     val profile = (profileState as? UiState.Success)?.data
     val directoryUsers = (directoryState as? UiState.Success)?.data ?: emptyList()
+
+    // Trigger system notification for newly received messages from other users
+    val observedConvMessageSignatures = remember { mutableStateMapOf<String, String>() }
+    var hasInitializedConversations by remember { mutableStateOf(false) }
+    val conversationsList = (conversationsState as? UiState.Success)?.data
+    LaunchedEffect(conversationsList, profile?.notificationsEnabled) {
+        val list = conversationsList ?: return@LaunchedEffect
+        if (!hasInitializedConversations) {
+            list.forEach { conv ->
+                val cid = conv.id.ifBlank { conv.conversationId }
+                observedConvMessageSignatures[cid] = "${conv.lastSenderId}:${conv.lastMessage}"
+            }
+            hasInitializedConversations = true
+            return@LaunchedEffect
+        }
+        val notificationsEnabled = profile?.notificationsEnabled ?: true
+        val dirLookup = directoryUsers.associateBy { it.uid }
+        list.forEach { conv ->
+            val cid = conv.id.ifBlank { conv.conversationId }
+            val sig = "${conv.lastSenderId}:${conv.lastMessage}"
+            val prevSig = observedConvMessageSignatures[cid]
+            observedConvMessageSignatures[cid] = sig
+            if (prevSig != null && prevSig != sig && conv.lastSenderId != viewModel.currentUserId && conv.lastMessage.isNotBlank()) {
+                val activePeerUid = selectedPeer?.uid
+                val peerUid = conv.otherParticipantUid(viewModel.currentUserId)
+                if (notificationsEnabled && activePeerUid != peerUid) {
+                    val senderName = conv.otherParticipantName(viewModel.currentUserId, dirLookup)
+                    FamilyNotificationManager.showIncomingMessageNotification(
+                        context = context,
+                        senderName = senderName,
+                        messageText = conv.lastMessage,
+                        conversationId = cid
+                    )
+                }
+            }
+        }
+    }
+
+    // Trigger incoming call notification & ringtone when a ringing CallSignal arrives
+    val topIncomingCall = incomingCalls.firstOrNull()
+    var lastNotifiedSignalId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(topIncomingCall?.id) {
+        if (topIncomingCall != null && topIncomingCall.id != lastNotifiedSignalId) {
+            lastNotifiedSignalId = topIncomingCall.id
+            if (profile?.notificationsEnabled != false) {
+                FamilyNotificationManager.showIncomingCallNotification(context, topIncomingCall)
+            }
+        } else if (topIncomingCall == null && lastNotifiedSignalId != null) {
+            FamilyNotificationManager.cancelCallNotification(context, lastNotifiedSignalId!!)
+            lastNotifiedSignalId = null
+        }
+    }
+
+    // Handle Answer/Decline actions clicked from the notification shade or lock screen
+    LaunchedEffect(pendingCallAction, incomingCalls) {
+        val (signalId, answered) = pendingCallAction ?: return@LaunchedEffect
+        val matching = incomingCalls.firstOrNull { it.id == signalId }
+        if (matching != null) {
+            FamilyNotificationManager.consumePendingCallAction()
+            if (answered) {
+                viewModel.answerIncomingCall(matching)
+            } else {
+                viewModel.declineIncomingCall(matching)
+            }
+        }
+    }
+
     val visibleHeaderName = profile?.displayName?.takeIf { it.isNotBlank() }
         ?: googleDisplayName?.takeIf { it.isNotBlank() }
         ?: googleEmail?.substringBefore("@")
@@ -255,98 +358,138 @@ fun FamilyMainScreen(
                 }
             }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when (selectedTab) {
-                    FamilyTab.CHATS -> ChatsTabContent(
-                        currentUserId = viewModel.currentUserId,
-                        directoryState = directoryState,
-                        conversationsState = conversationsState,
-                        activeMessagesState = activeMessagesState,
-                        selectedPeer = selectedPeer,
-                        searchQuery = searchQuery,
-                        isSendingMessage = isSendingMessage,
-                        onSearchQueryChange = { viewModel.updateSearchQuery(it) },
-                        onSelectPeer = { peer ->
-                            viewModel.openPrivateConversation(peer)
+                if (topIncomingCall != null && activeCall == null) {
+                    IncomingCallAlertBanner(
+                        signal = topIncomingCall,
+                        onAnswer = { signal ->
+                            FamilyNotificationManager.cancelCallNotification(context, signal.id)
+                            viewModel.answerIncomingCall(signal)
                         },
-                        onSelectConversation = { conv ->
-                            viewModel.openConversationFromSummary(conv)
-                        },
-                        onCloseConversation = {
-                            viewModel.closeActiveConversation()
-                        },
-                        onSendMessage = { text, type ->
-                            viewModel.sendMessage(text, type)
-                        },
-                        onStartCall = { name, rel, type, peerUid ->
-                            viewModel.startCall(name, rel, type, peerUid)
-                        },
-                        onBackToFriends = {
-                            selectedTab = FamilyTab.FRIENDS
+                        onDecline = { signal ->
+                            FamilyNotificationManager.cancelCallNotification(context, signal.id)
+                            viewModel.declineIncomingCall(signal)
                         }
                     )
+                }
 
-                    FamilyTab.FRIENDS -> FriendsTabContent(
-                        currentUserId = viewModel.currentUserId,
-                        profile = profile,
-                        directoryState = directoryState,
-                        searchQuery = searchQuery,
-                        onSearchQueryChange = { viewModel.updateSearchQuery(it) },
-                        onSelectUserForChat = { peer ->
-                            viewModel.openPrivateConversation(peer)
-                            selectedTab = FamilyTab.CHATS
-                        },
-                        onStartCallWithUser = { peer, callType ->
-                            viewModel.startCall(
-                                memberName = peer.displayName,
-                                memberRelation = "محادثة خاصة",
-                                callType = callType,
-                                peerUid = peer.uid
-                            )
-                        }
-                    )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (selectedTab) {
+                        FamilyTab.CHATS -> ChatsTabContent(
+                            currentUserId = viewModel.currentUserId,
+                            directoryState = directoryState,
+                            conversationsState = conversationsState,
+                            activeMessagesState = activeMessagesState,
+                            selectedPeer = selectedPeer,
+                            searchQuery = searchQuery,
+                            isSendingMessage = isSendingMessage,
+                            onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                            onSelectPeer = { peer ->
+                                viewModel.openPrivateConversation(peer)
+                            },
+                            onSelectConversation = { conv ->
+                                viewModel.openConversationFromSummary(conv)
+                            },
+                            onCloseConversation = {
+                                viewModel.closeActiveConversation()
+                            },
+                            onSendMessage = { text, type ->
+                                viewModel.sendMessage(text, type)
+                            },
+                            onSendAttachment = { payload, caption ->
+                                viewModel.sendMediaAttachment(payload, caption)
+                            },
+                            onBannerMessage = { msg ->
+                                viewModel.showBannerMessage(msg)
+                            },
+                            onStartCall = { name, rel, type, peerUid ->
+                                viewModel.startCall(name, rel, type, peerUid)
+                            },
+                            onBackToFriends = {
+                                selectedTab = FamilyTab.FRIENDS
+                            }
+                        )
 
-                    FamilyTab.CALLS -> CallsTabContent(
-                        currentUserId = viewModel.currentUserId,
-                        directoryUsers = directoryUsers,
-                        callsState = callsState,
-                        onStartCall = { name, rel, type, peerUid ->
-                            viewModel.startCall(name, rel, type, peerUid)
-                        },
-                        onBackToChats = { selectedTab = FamilyTab.CHATS }
-                    )
+                        FamilyTab.FRIENDS -> FriendsTabContent(
+                            currentUserId = viewModel.currentUserId,
+                            profile = profile,
+                            directoryState = directoryState,
+                            searchQuery = searchQuery,
+                            onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                            onSelectUserForChat = { peer ->
+                                viewModel.openPrivateConversation(peer)
+                                selectedTab = FamilyTab.CHATS
+                            },
+                            onStartCallWithUser = { peer, callType ->
+                                viewModel.startCall(
+                                    memberName = peer.displayName,
+                                    memberRelation = "محادثة خاصة",
+                                    callType = callType,
+                                    peerUid = peer.uid
+                                )
+                            }
+                        )
 
-                    FamilyTab.UPDATES -> UpdatesTabContent(
-                        updatesState = updatesState,
-                        onPostUpdate = { title, content, cat ->
-                            viewModel.postUpdate(title, content, cat)
-                        },
-                        onLikeUpdate = { viewModel.likeUpdate(it) },
-                        onBackToChats = { selectedTab = FamilyTab.CHATS }
-                    )
+                        FamilyTab.CALLS -> CallsTabContent(
+                            currentUserId = viewModel.currentUserId,
+                            directoryUsers = directoryUsers,
+                            callsState = callsState,
+                            onStartCall = { name, rel, type, peerUid ->
+                                viewModel.startCall(name, rel, type, peerUid)
+                            },
+                            onBackToChats = { selectedTab = FamilyTab.CHATS }
+                        )
 
-                    FamilyTab.SETTINGS -> SettingsTabContent(
-                        profile = profile,
-                        googleDisplayName = googleDisplayName,
-                        googleEmail = googleEmail,
-                        googlePhotoUrl = googlePhotoUrl,
-                        isSaving = isSavingProfile,
-                        onSaveProfile = { user, display, status, family, notif ->
-                            viewModel.saveProfileSettings(
-                                username = user,
-                                displayName = display,
-                                statusMessage = status,
-                                familyName = family,
-                                notificationsEnabled = notif
-                            )
-                        },
-                        onSignOut = onSignOut,
-                        onBackToChats = { selectedTab = FamilyTab.CHATS }
-                    )
+                        FamilyTab.UPDATES -> UpdatesTabContent(
+                            updatesState = updatesState,
+                            onPostUpdate = { title, content, cat ->
+                                viewModel.postUpdate(title, content, cat)
+                            },
+                            onLikeUpdate = { viewModel.likeUpdate(it) },
+                            onBackToChats = { selectedTab = FamilyTab.CHATS }
+                        )
+
+                        FamilyTab.SETTINGS -> SettingsTabContent(
+                            currentUserId = viewModel.currentUserId,
+                            profile = profile,
+                            googleDisplayName = googleDisplayName,
+                            googleEmail = googleEmail,
+                            googlePhotoUrl = googlePhotoUrl,
+                            isSaving = isSavingProfile,
+                            isCreatingBackup = isCreatingBackup,
+                            lastCreatedBackup = lastCreatedBackup,
+                            onSaveProfile = { user, display, status, family, notif ->
+                                viewModel.saveProfileSettings(
+                                    username = user,
+                                    displayName = display,
+                                    statusMessage = status,
+                                    familyName = family,
+                                    notificationsEnabled = notif
+                                )
+                            },
+                            onUpdateProfilePhoto = { newPhotoUrl ->
+                                viewModel.updateProfilePhoto(newPhotoUrl)
+                            },
+                            onRemoveProfilePhoto = {
+                                viewModel.removeProfilePhoto()
+                            },
+                            onUpdateSoundPreferences = { notifSoundKey, ringtoneKey ->
+                                viewModel.updateSoundPreferences(notifSoundKey, ringtoneKey)
+                            },
+                            onCreateFullBackup = {
+                                viewModel.createFullDataBackup("manual_full_backup")
+                            },
+                            onBannerMessage = { msg ->
+                                viewModel.showBannerMessage(msg)
+                            },
+                            onSignOut = onSignOut,
+                            onBackToChats = { selectedTab = FamilyTab.CHATS }
+                        )
+                    }
                 }
             }
         }

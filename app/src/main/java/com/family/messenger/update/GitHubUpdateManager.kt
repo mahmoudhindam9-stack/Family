@@ -1165,6 +1165,14 @@ fun AutoUpdateStartupDialog() {
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
+                        is InstallStatus.Succeeded -> {
+                            Text(
+                                text = "تم تثبيت التحديث بنجاح ✓",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = UpdateGreen,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         else -> {}
                     }
 
@@ -1181,6 +1189,7 @@ fun AutoUpdateStartupDialog() {
                 Button(
                     onClick = {
                         errorMessage = null
+                        GitHubUpdateManager.updateInstallStatus(InstallStatus.Idle)
                         val existingFile = verifiedApkFile
                         if (existingFile != null && existingFile.exists()) {
                             when (val res = GitHubUpdateManager.initiateVerifiedApkInstallation(context, existingFile)) {
@@ -1263,6 +1272,38 @@ fun GitHubReleaseUpdateCard() {
     var needsInstallPermission by remember { mutableStateOf(false) }
     var downloadOrVerifyError by remember { mutableStateOf<String?>(null) }
     val installStatus by GitHubUpdateManager.installStatus.collectAsState()
+
+    fun triggerDownloadAndInstall(info: GitHubReleaseInfo) {
+        downloadOrVerifyError = null
+        GitHubUpdateManager.updateInstallStatus(InstallStatus.Idle)
+        isDownloading = true
+        downloadProgress = 0
+        scope.launch {
+            GitHubUpdateManager.downloadAndVerifyApk(
+                context = context,
+                releaseInfo = info,
+                onProgress = { pct -> downloadProgress = pct }
+            ).onSuccess { apkFile ->
+                isDownloading = false
+                verifiedApkFile = apkFile
+                when (val res = GitHubUpdateManager.initiateVerifiedApkInstallation(context, apkFile)) {
+                    is InstallInitiationResult.PermissionRequired -> {
+                        needsInstallPermission = true
+                    }
+                    is InstallInitiationResult.Failed -> {
+                        downloadOrVerifyError = res.message
+                    }
+                    is InstallInitiationResult.LaunchedInstaller -> {
+                        needsInstallPermission = false
+                    }
+                }
+            }.onFailure { err ->
+                isDownloading = false
+                downloadOrVerifyError = err.localizedMessage
+                    ?: "فشل تنزيل التحديث أو التحقق من سلامته."
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, verifiedApkFile, needsInstallPermission) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1385,6 +1426,7 @@ fun GitHubReleaseUpdateCard() {
                 onClick = {
                     checkError = null
                     downloadOrVerifyError = null
+                    GitHubUpdateManager.updateInstallStatus(InstallStatus.Idle)
                     isChecking = true
                     scope.launch {
                         GitHubUpdateManager.checkLatestRelease(
@@ -1428,22 +1470,52 @@ fun GitHubReleaseUpdateCard() {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            text = checkError!!,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("update_check_error_text")
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = checkError!!,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("update_check_error_text")
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                checkError = null
+                                isChecking = true
+                                scope.launch {
+                                    GitHubUpdateManager.checkLatestRelease(
+                                        context = context,
+                                        repoOverride = GitHubUpdateManager.OFFICIAL_REPO_SLUG,
+                                        forceRefresh = true
+                                    ).onSuccess { info ->
+                                        releaseResult = info
+                                    }.onFailure { err ->
+                                        checkError = err.localizedMessage ?: "تعذر التحقق من GitHub Releases"
+                                    }
+                                    isChecking = false
+                                }
+                            },
+                            enabled = !isChecking,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("retry_check_update_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Refresh, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("إعادة المحاولة")
+                        }
                     }
                 }
             }
@@ -1598,41 +1670,41 @@ fun GitHubReleaseUpdateCard() {
                                     modifier = Modifier.testTag("install_failed_text")
                                 )
                             }
+                            is InstallStatus.Succeeded -> {
+                                Text(
+                                    text = "تم تثبيت التحديث بنجاح ✓",
+                                    color = UpdateGreen,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("install_succeeded_text")
+                                )
+                            }
                             else -> {}
+                        }
+
+                        val showRetryButton = info.isUpdateAvailable && !isDownloading && (
+                            downloadOrVerifyError != null ||
+                                installStatus is InstallStatus.Failed ||
+                                installStatus is InstallStatus.CancelledByUser
+                            )
+
+                        if (showRetryButton) {
+                            OutlinedButton(
+                                onClick = { triggerDownloadAndInstall(info) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("retry_update_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("إعادة المحاولة")
+                            }
                         }
 
                         if (info.isUpdateAvailable) {
                             Button(
-                                onClick = {
-                                    downloadOrVerifyError = null
-                                    isDownloading = true
-                                    downloadProgress = 0
-                                    scope.launch {
-                                        GitHubUpdateManager.downloadAndVerifyApk(
-                                            context = context,
-                                            releaseInfo = info,
-                                            onProgress = { pct -> downloadProgress = pct }
-                                        ).onSuccess { apkFile ->
-                                            isDownloading = false
-                                            verifiedApkFile = apkFile
-                                            when (val res = GitHubUpdateManager.initiateVerifiedApkInstallation(context, apkFile)) {
-                                                is InstallInitiationResult.PermissionRequired -> {
-                                                    needsInstallPermission = true
-                                                }
-                                                is InstallInitiationResult.Failed -> {
-                                                    downloadOrVerifyError = res.message
-                                                }
-                                                is InstallInitiationResult.LaunchedInstaller -> {
-                                                    needsInstallPermission = false
-                                                }
-                                            }
-                                        }.onFailure { err ->
-                                            isDownloading = false
-                                            downloadOrVerifyError = err.localizedMessage
-                                                ?: "فشل تنزيل التحديث أو التحقق من سلامته."
-                                        }
-                                    }
-                                },
+                                onClick = { triggerDownloadAndInstall(info) },
                                 enabled = !isDownloading,
                                 colors = ButtonDefaults.buttonColors(containerColor = UpdateGreen),
                                 shape = RoundedCornerShape(12.dp),

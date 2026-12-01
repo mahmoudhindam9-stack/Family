@@ -429,3 +429,187 @@ test("14 & 15. Public profiles cannot expose email PII, private profiles are own
 
   await assertFails(ahmedDb.collection("users").doc(MAHMOUD_UID).get());
 });
+
+test("16. Chat attachments (image, video, voice note, file) are validated and restricted to conversation participants", async () => {
+  const mahmoudDb = testEnv.authenticatedContext(MAHMOUD_UID).firestore();
+  const ahmedDb = testEnv.authenticatedContext(AHMED_UID).firestore();
+  const intruderDb = testEnv.authenticatedContext(INTRUDER_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const convId = buildDeterministicConversationId(MAHMOUD_UID, AHMED_UID);
+  const participants = [MAHMOUD_UID, AHMED_UID].sort();
+
+  await assertSucceeds(
+    mahmoudDb.collection("conversations").doc(convId).set({
+      conversationId: convId,
+      participantIds: participants,
+      lastMessage: "📷 صورة",
+      lastSenderId: MAHMOUD_UID,
+      lastMessageAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Image attachment message
+  await assertSucceeds(
+    mahmoudDb
+      .collection("conversations")
+      .doc(convId)
+      .collection("messages")
+      .doc("msg_image_1")
+      .set({
+        messageId: "msg_image_1",
+        conversationId: convId,
+        participantIds: participants,
+        senderId: MAHMOUD_UID,
+        senderName: "Mahmoud Hindam",
+        text: "📷 صورة من الكاميرا",
+        messageType: "image",
+        mediaUrl: "https://firebasestorage.googleapis.com/v0/b/family/o/photo1.jpg",
+        mediaFileName: "camera_photo.jpg",
+        mediaMimeType: "image/jpeg",
+        mediaSizeBytes: 145200,
+        mediaDurationMs: 0,
+        createdAt: now,
+      })
+  );
+
+  // Voice note (audio) message
+  await assertSucceeds(
+    ahmedDb
+      .collection("conversations")
+      .doc(convId)
+      .collection("messages")
+      .doc("msg_audio_1")
+      .set({
+        messageId: "msg_audio_1",
+        conversationId: convId,
+        participantIds: participants,
+        senderId: AHMED_UID,
+        senderName: "Ahmed Family",
+        text: "🎤 رسالة صوتية (00:08)",
+        messageType: "audio",
+        mediaUrl: "https://firebasestorage.googleapis.com/v0/b/family/o/voice1.m4a",
+        mediaFileName: "voice_note_1.m4a",
+        mediaMimeType: "audio/mp4",
+        mediaSizeBytes: 38400,
+        mediaDurationMs: 8000,
+        createdAt: now,
+      })
+  );
+
+  // Intruder cannot read media messages
+  await assertFails(
+    intruderDb
+      .collection("conversations")
+      .doc(convId)
+      .collection("messages")
+      .doc("msg_audio_1")
+      .get()
+  );
+});
+
+test("17. Profile picture upload/removal, notification sounds, and full user data backups are owner-isolated", async () => {
+  const mahmoudDb = testEnv.authenticatedContext(MAHMOUD_UID).firestore();
+  const ahmedDb = testEnv.authenticatedContext(AHMED_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const later = new Date(Date.now() - 500);
+
+  await assertSucceeds(
+    mahmoudDb.collection("users").doc(MAHMOUD_UID).set({
+      userId: MAHMOUD_UID,
+      username: "mahmoud",
+      displayName: "Mahmoud Hindam",
+      photoUrl: "https://firebasestorage.googleapis.com/v0/b/family/o/avatar.jpg",
+      customPhotoRemoved: false,
+      statusMessage: "متاح للعائلة ❤️",
+      familyName: "Family ❤️",
+      notificationsEnabled: true,
+      notificationSoundUri: "preset://family_chime",
+      callRingtoneUri: "preset://classic_ring",
+      fcmToken: "fcm_token_sample_123",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Remove profile picture and update ringtone preference
+  await assertSucceeds(
+    mahmoudDb.collection("users").doc(MAHMOUD_UID).update({
+      photoUrl: "",
+      customPhotoRemoved: true,
+      callRingtoneUri: "preset://soft_melody",
+      updatedAt: later,
+    })
+  );
+
+  // Create full user data backup before any migration/cleanup
+  await assertSucceeds(
+    mahmoudDb
+      .collection("users")
+      .doc(MAHMOUD_UID)
+      .collection("data_backups")
+      .doc("backup_2026_12_01")
+      .set({
+        userId: MAHMOUD_UID,
+        reason: "pre_migration_full_backup",
+        recordCount: 12,
+        backupDataJson: JSON.stringify({ profile: { userId: MAHMOUD_UID } }),
+        backedUpAt: later,
+      })
+  );
+
+  // Another user cannot read or overwrite Mahmoud's backup
+  await assertFails(
+    ahmedDb
+      .collection("users")
+      .doc(MAHMOUD_UID)
+      .collection("data_backups")
+      .doc("backup_2026_12_01")
+      .get()
+  );
+});
+
+test("18. Real-time incoming/outgoing call signals allow caller to ring and callee to answer or decline while blocking third parties", async () => {
+  const mahmoudDb = testEnv.authenticatedContext(MAHMOUD_UID).firestore();
+  const ahmedDb = testEnv.authenticatedContext(AHMED_UID).firestore();
+  const intruderDb = testEnv.authenticatedContext(INTRUDER_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const later = new Date(Date.now() - 500);
+
+  // Mahmoud initiates a voice call signal to Ahmed
+  await assertSucceeds(
+    mahmoudDb.collection("call_signals").doc("sig_101").set({
+      signalId: "sig_101",
+      callerId: MAHMOUD_UID,
+      callerName: "Mahmoud Hindam",
+      callerPhoto: "",
+      calleeId: AHMED_UID,
+      calleeName: "Ahmed Family",
+      callType: "voice",
+      status: "ringing",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Ahmed can read the incoming call signal and accept it
+  await assertSucceeds(ahmedDb.collection("call_signals").doc("sig_101").get());
+  await assertSucceeds(
+    ahmedDb.collection("call_signals").doc("sig_101").update({
+      status: "accepted",
+      updatedAt: later,
+    })
+  );
+
+  // Intruder cannot read or hijack the call signal
+  await assertFails(intruderDb.collection("call_signals").doc("sig_101").get());
+  await assertFails(
+    intruderDb.collection("call_signals").doc("sig_101").update({
+      status: "ended",
+      updatedAt: later,
+    })
+  );
+});
+

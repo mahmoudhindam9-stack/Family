@@ -21,9 +21,13 @@ data class UserProfile(
     val displayName: String = "",
     val email: String = "",
     val photoUrl: String = "",
+    val customPhotoRemoved: Boolean = false,
     val statusMessage: String = "متاح للعائلة ❤️",
     val familyName: String = "Family ❤️",
     val notificationsEnabled: Boolean = true,
+    val notificationSoundUri: String = "",
+    val callRingtoneUri: String = "",
+    val fcmToken: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -68,8 +72,11 @@ data class Conversation(
 
     fun otherParticipantPhoto(myUid: String, directoryLookup: Map<String, PublicProfile> = emptyMap()): String {
         val otherUid = otherParticipantUid(myUid)
-        return directoryLookup[otherUid]?.photoUrl?.takeIf { it.isNotBlank() }
-            ?: participantPhotos[otherUid].orEmpty()
+        val dirProfile = directoryLookup[otherUid]
+        if (dirProfile != null) {
+            return dirProfile.photoUrl
+        }
+        return participantPhotos[otherUid].orEmpty()
     }
 }
 
@@ -83,8 +90,29 @@ data class DirectMessage(
     val senderId: String = "",
     val senderName: String = "",
     val text: String = "",
-    val messageType: String = "text", // "text", "checkin", "heart"
+    val messageType: String = "text", // "text", "checkin", "heart", "image", "video", "audio", "file"
+    val mediaUrl: String = "",
+    val mediaFileName: String = "",
+    val mediaMimeType: String = "",
+    val mediaSizeBytes: Long = 0L,
+    val mediaDurationMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSignal(
+    @DocumentId val id: String = "",
+    val signalId: String = "",
+    val callerId: String = "",
+    val callerName: String = "",
+    val callerPhoto: String = "",
+    val calleeId: String = "",
+    val calleeName: String = "",
+    val callType: String = "voice", // "voice" or "video"
+    val status: String = "ringing", // "ringing", "accepted", "declined", "ended"
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
@@ -113,6 +141,17 @@ data class FamilyUpdate(
     val likesCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DataBackup(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val reason: String = "",
+    val recordCount: Long = 0L,
+    val backupDataJson: String = "{}",
+    @ServerTimestamp val backedUpAt: Timestamp? = null
 )
 
 enum class OperationType(val value: String) {

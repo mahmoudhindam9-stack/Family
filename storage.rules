@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidMediaSize(maxBytes) {
+      return request.resource != null &&
+             request.resource.size > 0 &&
+             request.resource.size <= maxBytes;
+    }
+
+    // 1. User Profile Avatars: /users/{userId}/profile/{fileName}
+    match /users/{userId}/profile/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+                      request.auth.uid == userId &&
+                      (request.resource == null || (
+                        isValidMediaSize(10 * 1024 * 1024) &&
+                        request.resource.contentType.matches('image/.*')
+                      ));
+    }
+
+    // 2. Private Conversation Attachments, Camera Photos/Videos & Voice Notes:
+    // /conversations/{conversationId}/media/{senderId}/{fileName}
+    // Deterministic conversationId format: "{uidA}__{uidB}"
+    match /conversations/{conversationId}/media/{senderId}/{fileName} {
+      allow read: if isSignedIn() &&
+                     (conversationId.matches('^' + request.auth.uid + '__.*') ||
+                      conversationId.matches('^.*__' + request.auth.uid + '$'));
+
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == senderId &&
+                               (conversationId.matches('^' + request.auth.uid + '__.*') ||
+                                conversationId.matches('^.*__' + request.auth.uid + '$')) &&
+                               isValidMediaSize(50 * 1024 * 1024);
+
+      allow delete: if isSignedIn() && request.auth.uid == senderId;
+    }
+
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

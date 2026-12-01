@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user's private profile, Google email, and personal settings.",
+      "description": "Authenticated user's private profile, Google email, notification preferences, and personal settings.",
       "type": "object",
       "properties": {
         "userId": {
@@ -23,7 +23,11 @@
         },
         "photoUrl": {
           "type": "string",
-          "description": "Google profile picture URL."
+          "description": "Profile picture URL or data URI."
+        },
+        "customPhotoRemoved": {
+          "type": "boolean",
+          "description": "True if user explicitly removed their profile picture."
         },
         "statusMessage": {
           "type": "string",
@@ -36,6 +40,18 @@
         "notificationsEnabled": {
           "type": "boolean",
           "description": "Whether notifications are enabled."
+        },
+        "notificationSoundUri": {
+          "type": "string",
+          "description": "Custom notification sound URI or preset key."
+        },
+        "callRingtoneUri": {
+          "type": "string",
+          "description": "Custom incoming call ringtone URI or preset key."
+        },
+        "fcmToken": {
+          "type": "string",
+          "description": "Firebase Cloud Messaging device registration token."
         },
         "createdAt": {
           "type": "string",
@@ -74,7 +90,7 @@
         },
         "photoUrl": {
           "type": "string",
-          "description": "Google profile picture URL (empty string if none)."
+          "description": "Profile picture URL or data URI (empty string if none)."
         },
         "statusMessage": {
           "type": "string",
@@ -160,7 +176,7 @@
     },
     "DirectMessage": {
       "title": "DirectMessage",
-      "description": "A real-time message inside a private one-to-one conversation.",
+      "description": "A real-time text or media message inside a private one-to-one conversation.",
       "type": "object",
       "properties": {
         "messageId": {
@@ -173,7 +189,7 @@
         },
         "participantIds": {
           "type": "array",
-          "description": "Denormalized bounded array of the 2 participant Firebase UIDs for zero-latency security evaluation."
+          "description": "Denormalized bounded array of the 2 participant Firebase UIDs."
         },
         "senderId": {
           "type": "string",
@@ -181,16 +197,36 @@
         },
         "senderName": {
           "type": "string",
-          "description": "Google display name of the sender."
+          "description": "Display name of the sender."
         },
         "text": {
           "type": "string",
-          "description": "Message text content."
+          "description": "Message text content or media caption."
         },
         "messageType": {
           "type": "string",
-          "enum": ["text", "checkin", "heart"],
-          "description": "Type of message."
+          "enum": ["text", "checkin", "heart", "image", "video", "audio", "file"],
+          "description": "Type of message or attachment."
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "Firebase Storage download URL, content URI, or encoded media payload."
+        },
+        "mediaFileName": {
+          "type": "string",
+          "description": "Original or generated attachment file name."
+        },
+        "mediaMimeType": {
+          "type": "string",
+          "description": "MIME type of the attachment (e.g., image/jpeg, video/mp4, audio/mp4)."
+        },
+        "mediaSizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "mediaDurationMs": {
+          "type": "integer",
+          "description": "Duration in milliseconds for voice notes and video recordings."
         },
         "createdAt": {
           "type": "string",
@@ -209,96 +245,66 @@
         "createdAt"
       ]
     },
-    "ChatMessage": {
-      "title": "ChatMessage",
-      "description": "Legacy single-user message record retained for backward compatibility and safe demo cleanup.",
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "Real-time incoming/outgoing call invitation and signaling document between two registered users.",
       "type": "object",
       "properties": {
-        "userId": {
+        "signalId": {
           "type": "string",
-          "description": "The UID of the authenticated owner."
+          "description": "Unique identifier of the call signal."
         },
-        "conversationId": {
+        "callerId": {
           "type": "string",
-          "description": "Identifier of the conversation."
+          "description": "Firebase Auth UID of the caller."
         },
-        "conversationTitle": {
+        "callerName": {
           "type": "string",
-          "description": "Display title of the conversation."
+          "description": "Display name of the caller."
         },
-        "senderName": {
+        "callerPhoto": {
           "type": "string",
-          "description": "Name of the message sender."
+          "description": "Profile picture URL of the caller."
         },
-        "text": {
+        "calleeId": {
           "type": "string",
-          "description": "Message text content."
+          "description": "Firebase Auth UID of the recipient."
         },
-        "isFromMe": {
-          "type": "boolean",
-          "description": "Whether the message was sent by the current user."
-        },
-        "messageType": {
+        "calleeName": {
           "type": "string",
-          "enum": ["text", "checkin", "heart"],
-          "description": "Type of family message."
+          "description": "Display name of the recipient."
+        },
+        "callType": {
+          "type": "string",
+          "enum": ["voice", "video"],
+          "description": "Voice or video call."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ringing", "accepted", "declined", "ended"],
+          "description": "Current status of the call signal."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
-        }
-      },
-      "required": [
-        "userId",
-        "conversationId",
-        "conversationTitle",
-        "senderName",
-        "text",
-        "isFromMe",
-        "messageType",
-        "createdAt"
-      ]
-    },
-    "FamilyMember": {
-      "title": "FamilyMember",
-      "description": "Legacy member record retained only so owners can inspect and delete obsolete demonstration records.",
-      "type": "object",
-      "properties": {
-        "userId": {
-          "type": "string"
-        },
-        "username": {
-          "type": "string"
-        },
-        "displayName": {
-          "type": "string"
-        },
-        "relation": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "isOnline": {
-          "type": "boolean"
-        },
-        "avatarColor": {
-          "type": "string"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
+          "description": "Signal creation server timestamp."
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "Signal status update server timestamp."
         }
       },
       "required": [
-        "userId",
-        "username",
-        "displayName"
+        "signalId",
+        "callerId",
+        "callerName",
+        "calleeId",
+        "calleeName",
+        "callType",
+        "status",
+        "createdAt",
+        "updatedAt"
       ]
     },
     "CallRecord": {
@@ -363,7 +369,7 @@
         },
         "authorName": {
           "type": "string",
-          "description": "Google display name of the author."
+          "description": "Display name of the author."
         },
         "title": {
           "type": "string",
@@ -423,7 +429,7 @@
         },
         "summary": {
           "type": "string",
-          "description": "Summary of the backed-up demo record."
+          "description": "Full serialized JSON snapshot and summary of the backed-up record."
         },
         "backedUpAt": {
           "type": "string",
@@ -438,12 +444,55 @@
         "summary",
         "backedUpAt"
       ]
+    },
+    "DataBackup": {
+      "title": "DataBackup",
+      "description": "Full non-destructive snapshot of user profile, conversations, messages, calls, and updates created before any migration or manual cleanup.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated owner."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason for the backup snapshot."
+        },
+        "recordCount": {
+          "type": "integer",
+          "description": "Total number of user records included in the snapshot."
+        },
+        "backupDataJson": {
+          "type": "string",
+          "description": "Complete JSON serialization of user data."
+        },
+        "backedUpAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Snapshot creation server timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "reason",
+        "recordCount",
+        "backupDataJson",
+        "backedUpAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "UserProfile",
       "description": "Stores private per-user account profile, email, and preferences."
+    },
+    "/users/{userId}/demo_cleanup_backups/{backupId}": {
+      "schema": "CleanupBackup",
+      "description": "Stores backup records of verified demonstration documents before deletion."
+    },
+    "/users/{userId}/data_backups/{backupId}": {
+      "schema": "DataBackup",
+      "description": "Stores full user data backups before any manual cleanup or migration."
     },
     "/public_profiles/{uid}": {
       "schema": "PublicProfile",
@@ -455,7 +504,11 @@
     },
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": "DirectMessage",
-      "description": "Stores real-time private messages inside a 1-to-1 conversation."
+      "description": "Stores real-time private text and media messages inside a 1-to-1 conversation."
+    },
+    "/call_signals/{signalId}": {
+      "schema": "CallSignal",
+      "description": "Stores real-time incoming/outgoing call signals between two registered users."
     },
     "/calls/{callId}": {
       "schema": "CallRecord",
@@ -464,18 +517,6 @@
     "/updates/{updateId}": {
       "schema": "FamilyUpdate",
       "description": "Stores user-authored updates."
-    },
-    "/family_members/{memberId}": {
-      "schema": "FamilyMember",
-      "description": "Legacy collection retained for backward-compatible cleanup of old demo data."
-    },
-    "/messages/{messageId}": {
-      "schema": "ChatMessage",
-      "description": "Legacy collection retained for backward-compatible cleanup of old demo data."
-    },
-    "/users/{userId}/demo_cleanup_backups/{backupId}": {
-      "schema": "CleanupBackup",
-      "description": "Stores backup records of verified demonstration documents before deletion."
     }
   }
 }

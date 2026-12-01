@@ -4,6 +4,18 @@
         name="update_apk_cache"
         path="updates/" />
     <cache-path
+        name="camera_captures_cache"
+        path="captures/" />
+    <cache-path
+        name="voice_notes_cache"
+        path="voice_notes/" />
+    <cache-path
+        name="media_downloads_cache"
+        path="media_downloads/" />
+    <cache-path
         name="root_cache"
+        path="." />
+    <files-path
+        name="internal_files"
         path="." />
 </paths>

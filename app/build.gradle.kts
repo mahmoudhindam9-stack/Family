@@ -16,9 +16,9 @@ android {
         minSdk = 26
         targetSdk = 35
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        val computedCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 25
-        versionCode = maxOf(computedCode, 25)
-        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.0.15"
+        val computedCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 26
+        versionCode = maxOf(computedCode, 26)
+        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.0.16"
         resValue("string", "github_repo_default", System.getenv("GITHUB_REPOSITORY") ?: "mahmoudhindam9-stack/Family")
     }
 
@@ -81,6 +81,8 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-storage")
+    implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")

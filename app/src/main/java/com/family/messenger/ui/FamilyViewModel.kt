@@ -4,13 +4,16 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.family.messenger.data.CallRecord
+import com.family.messenger.data.CallSignal
 import com.family.messenger.data.Conversation
 import com.family.messenger.data.ConversationIds
+import com.family.messenger.data.DataBackup
 import com.family.messenger.data.DirectMessage
 import com.family.messenger.data.FamilyDataSource
 import com.family.messenger.data.FamilyUpdate
 import com.family.messenger.data.PublicProfile
 import com.family.messenger.data.UserProfile
+import com.family.messenger.media.MediaAttachmentPayload
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,10 +35,12 @@ sealed interface UiState<out T> {
 }
 
 data class ActiveCallSession(
+    val signalId: String = "",
     val peerUid: String = "",
     val memberName: String,
     val memberRelation: String,
     val callType: String, // "voice" or "video"
+    val direction: String = "outgoing",
     val isMuted: Boolean = false,
     val isSpeakerOn: Boolean = true,
     val isVideoEnabled: Boolean = true
@@ -98,6 +103,21 @@ class FamilyViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
+        )
+
+    val incomingCallsState: StateFlow<List<CallSignal>> = repository.observeIncomingCallSignals(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            logWarn("Error observing incoming call signals", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
         )
 
     private val _selectedPeer = MutableStateFlow<PublicProfile?>(null)
@@ -174,6 +194,12 @@ class FamilyViewModel(
     private val _isSendingMessage = MutableStateFlow(false)
     val isSendingMessage: StateFlow<Boolean> = _isSendingMessage.asStateFlow()
 
+    private val _isCreatingBackup = MutableStateFlow(false)
+    val isCreatingBackup: StateFlow<Boolean> = _isCreatingBackup.asStateFlow()
+
+    private val _lastCreatedBackup = MutableStateFlow<DataBackup?>(null)
+    val lastCreatedBackup: StateFlow<DataBackup?> = _lastCreatedBackup.asStateFlow()
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -181,7 +207,8 @@ class FamilyViewModel(
     val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
 
     init {
-        // Automatically register the signed-in Google user & clean up any legacy seeded demo data
+        // Automatically register the signed-in Google user.
+        // IMPORTANT DATA PROTECTION: Never delete demo or legacy user data automatically on login!
         if (currentUserId.isNotBlank()) {
             viewModelScope.launch {
                 repository.autoRegisterGoogleUser(
@@ -191,10 +218,6 @@ class FamilyViewModel(
                     googlePhotoUrl = googlePhotoUrl
                 ).onFailure { err ->
                     logWarn("Auto registration failed", err)
-                }
-
-                repository.cleanupDemonstrationData(currentUserId).onFailure { err ->
-                    logWarn("Demo data cleanup check failed", err)
                 }
             }
         }
@@ -208,18 +231,33 @@ class FamilyViewModel(
         _statusBanner.value = null
     }
 
+    fun showBannerMessage(message: String) {
+        _statusBanner.value = message
+    }
+
+    private fun resolveMyCurrentDisplayName(): String {
+        val myProfile = (profileState.value as? UiState.Success)?.data
+        return myProfile?.displayName?.takeIf { it.isNotBlank() }
+            ?: googleDisplayName?.takeIf { it.isNotBlank() }
+            ?: "مستخدم Family"
+    }
+
+    private fun resolveMyCurrentPhotoUrl(): String {
+        val myProfile = (profileState.value as? UiState.Success)?.data
+        if (myProfile != null) {
+            return if (myProfile.customPhotoRemoved) "" else myProfile.photoUrl
+        }
+        return googlePhotoUrl.orEmpty()
+    }
+
     fun openPrivateConversation(peer: PublicProfile) {
         if (peer.uid.isBlank() || peer.uid == currentUserId) return
         val convId = ConversationIds.forParticipants(currentUserId, peer.uid)
         _selectedPeer.value = peer
         _selectedConversationId.value = convId
 
-        val myProfile = (profileState.value as? UiState.Success)?.data
-        val myName = myProfile?.displayName?.takeIf { it.isNotBlank() }
-            ?: googleDisplayName?.takeIf { it.isNotBlank() }
-            ?: "مستخدم Family"
-        val myPhoto = myProfile?.photoUrl?.takeIf { it.isNotBlank() }
-            ?: googlePhotoUrl.orEmpty()
+        val myName = resolveMyCurrentDisplayName()
+        val myPhoto = resolveMyCurrentPhotoUrl()
 
         viewModelScope.launch {
             repository.ensurePrivateConversation(
@@ -257,12 +295,8 @@ class FamilyViewModel(
         val peer = _selectedPeer.value
         if (clean.isEmpty() || peer == null || peer.uid.isBlank() || peer.uid == currentUserId) return
 
-        val myProfile = (profileState.value as? UiState.Success)?.data
-        val senderName = myProfile?.displayName?.takeIf { it.isNotBlank() }
-            ?: googleDisplayName?.takeIf { it.isNotBlank() }
-            ?: "مستخدم Family"
-        val senderPhoto = myProfile?.photoUrl?.takeIf { it.isNotBlank() }
-            ?: googlePhotoUrl.orEmpty()
+        val senderName = resolveMyCurrentDisplayName()
+        val senderPhoto = resolveMyCurrentPhotoUrl()
 
         viewModelScope.launch {
             _isSendingMessage.value = true
@@ -283,24 +317,79 @@ class FamilyViewModel(
         }
     }
 
+    fun sendMediaAttachment(
+        payload: MediaAttachmentPayload,
+        caption: String = ""
+    ) {
+        val peer = _selectedPeer.value
+        if (peer == null || peer.uid.isBlank() || peer.uid == currentUserId) return
+
+        val senderName = resolveMyCurrentDisplayName()
+        val senderPhoto = resolveMyCurrentPhotoUrl()
+        val messageText = caption.trim().ifBlank {
+            when (payload.messageType) {
+                "image" -> "📷 صورة: ${payload.mediaFileName}"
+                "video" -> "🎥 فيديو: ${payload.mediaFileName}"
+                "audio" -> "🎤 رسالة صوتية"
+                else -> "📎 ملف: ${payload.mediaFileName}"
+            }
+        }
+
+        viewModelScope.launch {
+            _isSendingMessage.value = true
+            val result = repository.sendDirectMessage(
+                currentUserId = currentUserId,
+                currentUserName = senderName,
+                currentUserPhoto = senderPhoto,
+                peerUid = peer.uid,
+                peerName = peer.displayName,
+                peerPhoto = peer.photoUrl,
+                text = messageText,
+                messageType = payload.messageType,
+                mediaUrl = payload.mediaUrl,
+                mediaFileName = payload.mediaFileName,
+                mediaMimeType = payload.mediaMimeType,
+                mediaSizeBytes = payload.mediaSizeBytes,
+                mediaDurationMs = payload.mediaDurationMs
+            )
+            _isSendingMessage.value = false
+            result.onSuccess {
+                _statusBanner.value = "تم إرسال المرفق بنجاح ✓"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "تعذر إرسال المرفق"
+            }
+        }
+    }
+
     fun saveProfileSettings(
         username: String,
         displayName: String,
         statusMessage: String = "متاح للعائلة ❤️",
         familyName: String = "Family ❤️",
         notificationsEnabled: Boolean = true,
+        notificationSoundUri: String? = null,
+        callRingtoneUri: String? = null,
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isSavingProfile.value = true
+            val myProfile = (profileState.value as? UiState.Success)?.data
+            val currentPhoto = if (myProfile != null) {
+                if (myProfile.customPhotoRemoved) "" else myProfile.photoUrl
+            } else {
+                googlePhotoUrl
+            }
             val result = repository.saveUserProfile(
                 username = username,
                 displayName = displayName,
                 statusMessage = statusMessage,
                 familyName = familyName,
                 notificationsEnabled = notificationsEnabled,
-                photoUrl = googlePhotoUrl,
-                email = googleEmail
+                photoUrl = currentPhoto,
+                email = googleEmail,
+                customPhotoRemoved = myProfile?.customPhotoRemoved,
+                notificationSoundUri = notificationSoundUri ?: myProfile?.notificationSoundUri,
+                callRingtoneUri = callRingtoneUri ?: myProfile?.callRingtoneUri
             )
             _isSavingProfile.value = false
             result.onSuccess {
@@ -308,6 +397,63 @@ class FamilyViewModel(
                 onComplete()
             }.onFailure { err ->
                 _statusBanner.value = err.localizedMessage ?: "حدث خطأ أثناء حفظ البيانات"
+            }
+        }
+    }
+
+    fun updateProfilePhoto(newPhotoUrl: String) {
+        if (newPhotoUrl.isBlank()) return
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            val result = repository.updateProfilePicture(photoUrl = newPhotoUrl, removed = false)
+            _isSavingProfile.value = false
+            result.onSuccess {
+                _statusBanner.value = "تم تحديث الصورة الشخصية بنجاح ✓"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "تعذر تحديث الصورة الشخصية"
+            }
+        }
+    }
+
+    fun removeProfilePhoto() {
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            val result = repository.updateProfilePicture(photoUrl = "", removed = true)
+            _isSavingProfile.value = false
+            result.onSuccess {
+                _statusBanner.value = "تمت إزالة الصورة الشخصية بنجاح ✓"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "تعذر إزالة الصورة الشخصية"
+            }
+        }
+    }
+
+    fun updateSoundPreferences(
+        notificationSoundKey: String,
+        callRingtoneKey: String
+    ) {
+        val myProfile = (profileState.value as? UiState.Success)?.data
+        saveProfileSettings(
+            username = myProfile?.username ?: "",
+            displayName = myProfile?.displayName ?: googleDisplayName.orEmpty(),
+            statusMessage = myProfile?.statusMessage ?: "متاح للعائلة ❤️",
+            familyName = myProfile?.familyName ?: "Family ❤️",
+            notificationsEnabled = myProfile?.notificationsEnabled ?: true,
+            notificationSoundUri = notificationSoundKey,
+            callRingtoneUri = callRingtoneKey
+        )
+    }
+
+    fun createFullDataBackup(reason: String = "manual_full_backup") {
+        viewModelScope.launch {
+            _isCreatingBackup.value = true
+            val result = repository.createFullUserDataBackup(currentUserId, reason)
+            _isCreatingBackup.value = false
+            result.onSuccess { backup ->
+                _lastCreatedBackup.value = backup
+                _statusBanner.value = "تم إنشاء نسخة احتياطية كاملة (${backup.itemCount} عنصر) ✓"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "تعذر إنشاء النسخة الاحتياطية"
             }
         }
     }
@@ -323,8 +469,52 @@ class FamilyViewModel(
             memberName = memberName,
             memberRelation = memberRelation,
             callType = callType,
+            direction = "outgoing",
             isVideoEnabled = callType == "video"
         )
+        if (peerUid.isNotBlank() && peerUid != currentUserId) {
+            viewModelScope.launch {
+                repository.sendCallSignal(
+                    callerId = currentUserId,
+                    callerName = resolveMyCurrentDisplayName(),
+                    callerPhoto = resolveMyCurrentPhotoUrl(),
+                    calleeId = peerUid,
+                    calleeName = memberName,
+                    callType = callType
+                ).onSuccess { signal ->
+                    _activeCall.value = _activeCall.value?.copy(signalId = signal.id)
+                }
+            }
+        }
+    }
+
+    fun answerIncomingCall(signal: CallSignal) {
+        _activeCall.value = ActiveCallSession(
+            signalId = signal.id,
+            peerUid = signal.callerId,
+            memberName = signal.callerName.ifBlank { "عضو العائلة" },
+            memberRelation = "مكالمة واردة",
+            callType = signal.callType,
+            direction = "incoming",
+            isVideoEnabled = signal.callType == "video"
+        )
+        viewModelScope.launch {
+            repository.updateCallSignalStatus(signal.id, "answered")
+        }
+    }
+
+    fun declineIncomingCall(signal: CallSignal) {
+        viewModelScope.launch {
+            repository.updateCallSignalStatus(signal.id, "declined")
+            repository.logCall(
+                memberName = signal.callerName.ifBlank { "عضو العائلة" },
+                memberRelation = "مكالمة فائتة",
+                callType = signal.callType,
+                direction = "missed",
+                durationSeconds = 0L,
+                peerUid = signal.callerId
+            )
+        }
     }
 
     fun toggleCallMute() {
@@ -343,11 +533,14 @@ class FamilyViewModel(
         val session = _activeCall.value ?: return
         _activeCall.value = null
         viewModelScope.launch {
+            if (session.signalId.isNotBlank()) {
+                repository.updateCallSignalStatus(session.signalId, "ended")
+            }
             repository.logCall(
                 memberName = session.memberName,
                 memberRelation = session.memberRelation,
                 callType = session.callType,
-                direction = "outgoing",
+                direction = session.direction,
                 durationSeconds = durationSeconds.coerceAtLeast(1L),
                 peerUid = session.peerUid
             ).onSuccess {
@@ -357,10 +550,7 @@ class FamilyViewModel(
     }
 
     fun postUpdate(title: String, content: String, category: String) {
-        val myProfile = (profileState.value as? UiState.Success)?.data
-        val author = myProfile?.displayName?.takeIf { it.isNotBlank() }
-            ?: googleDisplayName?.takeIf { it.isNotBlank() }
-            ?: "مستخدم Family"
+        val author = resolveMyCurrentDisplayName()
         viewModelScope.launch {
             repository.postFamilyUpdate(
                 authorName = author,

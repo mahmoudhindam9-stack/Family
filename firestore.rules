@@ -32,10 +32,14 @@ service cloud.firestore {
              data.username is string && data.username.size() >= 1 && data.username.size() <= 60 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
-             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1024)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 250000)) &&
+             (!('customPhotoRemoved' in data) || data.customPhotoRemoved is bool) &&
              data.statusMessage is string && data.statusMessage.size() >= 1 && data.statusMessage.size() <= 140 &&
              data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 80 &&
              data.notificationsEnabled is bool &&
+             (!('notificationSoundUri' in data) || (data.notificationSoundUri is string && data.notificationSoundUri.size() <= 512)) &&
+             (!('callRingtoneUri' in data) || (data.callRingtoneUri is string && data.callRingtoneUri.size() <= 512)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -47,7 +51,7 @@ service cloud.firestore {
              data.uid == request.auth.uid &&
              !('email' in data) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-             data.photoUrl is string && data.photoUrl.size() >= 0 && data.photoUrl.size() <= 1024 &&
+             data.photoUrl is string && data.photoUrl.size() >= 0 && data.photoUrl.size() <= 250000 &&
              (!('statusMessage' in data) || (data.statusMessage is string && data.statusMessage.size() <= 140)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
@@ -76,7 +80,19 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // 4. DirectMessage (Real-time message inside a 1-to-1 conversation)
+    // 4. DirectMessage (Real-time text or media message inside a 1-to-1 conversation)
+    function isValidMessageType(t) {
+      return t is string && (
+        t == 'text' ||
+        t == 'checkin' ||
+        t == 'heart' ||
+        t == 'image' ||
+        t == 'video' ||
+        t == 'audio' ||
+        t == 'file'
+      );
+    }
+
     function isValidDirectMessage(data, conversationId, messageId) {
       return data.messageId is string && data.messageId == messageId &&
              data.conversationId is string && data.conversationId == conversationId &&
@@ -84,11 +100,31 @@ service cloud.firestore {
              data.senderId is string && data.senderId == request.auth.uid &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
-             data.messageType is string && (data.messageType == 'text' || data.messageType == 'checkin' || data.messageType == 'heart') &&
+             isValidMessageType(data.messageType) &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 250000)) &&
+             (!('mediaFileName' in data) || (data.mediaFileName is string && data.mediaFileName.size() <= 255)) &&
+             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
+             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 52428800)) &&
+             (!('mediaDurationMs' in data) || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 3600000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // 5. CallRecord Validation Blueprint
+    // 5. CallSignal Validation Blueprint
+    function isValidCallSignal(data, signalId) {
+      return data.signalId is string && data.signalId == signalId &&
+             data.callerId is string && data.callerId.size() >= 1 && data.callerId.size() <= 128 &&
+             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 80 &&
+             (!('callerPhoto' in data) || (data.callerPhoto is string && data.callerPhoto.size() <= 250000)) &&
+             data.calleeId is string && data.calleeId.size() >= 1 && data.calleeId.size() <= 128 &&
+             data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 80 &&
+             data.callerId != data.calleeId &&
+             data.callType is string && (data.callType == 'voice' || data.callType == 'video') &&
+             data.status is string && (data.status == 'ringing' || data.status == 'accepted' || data.status == 'declined' || data.status == 'ended') &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 6. CallRecord Validation Blueprint
     function isValidCallRecord(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userId == request.auth.uid &&
@@ -101,7 +137,7 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // 6. FamilyUpdate Validation Blueprint
+    // 7. FamilyUpdate Validation Blueprint
     function isValidFamilyUpdate(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.userId == request.auth.uid &&
@@ -114,12 +150,20 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // 7. CleanupBackup Validation Blueprint
+    // 8. CleanupBackup & DataBackup Validation Blueprints
     function isValidCleanupBackup(data, userId) {
       return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
              data.sourceCollection is string && data.sourceCollection.size() >= 1 && data.sourceCollection.size() <= 60 &&
              data.originalDocId is string && data.originalDocId.size() >= 1 && data.originalDocId.size() <= 128 &&
-             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2000 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 250000 &&
+             data.backedUpAt is timestamp && data.backedUpAt <= request.time;
+    }
+
+    function isValidDataBackup(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200 &&
+             data.recordCount is int && data.recordCount >= 0 && data.recordCount <= 100000 &&
+             data.backupDataJson is string && data.backupDataJson.size() >= 2 && data.backupDataJson.size() <= 500000 &&
              data.backedUpAt is timestamp && data.backedUpAt <= request.time;
     }
 
@@ -132,7 +176,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().keys().hasAll(['userId', 'username', 'displayName', 'statusMessage', 'familyName', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'email', 'photoUrl', 'statusMessage', 'familyName', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'email', 'photoUrl', 'customPhotoRemoved', 'statusMessage', 'familyName', 'notificationsEnabled', 'notificationSoundUri', 'callRingtoneUri', 'fcmToken', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -142,7 +186,7 @@ service cloud.firestore {
                        existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'email', 'photoUrl', 'statusMessage', 'familyName', 'notificationsEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'email', 'photoUrl', 'customPhotoRemoved', 'statusMessage', 'familyName', 'notificationsEnabled', 'notificationSoundUri', 'callRingtoneUri', 'fcmToken', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -156,6 +200,19 @@ service cloud.firestore {
                          incoming().keys().hasAll(['userId', 'sourceCollection', 'originalDocId', 'summary', 'backedUpAt']) &&
                          incoming().keys().hasOnly(['userId', 'sourceCollection', 'originalDocId', 'summary', 'backedUpAt']) &&
                          isValidCleanupBackup(incoming(), userId);
+        allow update, delete: if false;
+      }
+
+      // /users/{userId}/data_backups/{backupId}
+      match /data_backups/{backupId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(backupId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['userId', 'reason', 'recordCount', 'backupDataJson', 'backedUpAt']) &&
+                         incoming().keys().hasOnly(['userId', 'reason', 'recordCount', 'backupDataJson', 'backedUpAt']) &&
+                         isValidDataBackup(incoming(), userId);
         allow update, delete: if false;
       }
     }
@@ -226,7 +283,7 @@ service cloud.firestore {
                          isValidId(conversationId) &&
                          isValidId(messageId) &&
                          incoming().keys().hasAll(['messageId', 'conversationId', 'participantIds', 'senderId', 'senderName', 'text', 'messageType', 'createdAt']) &&
-                         incoming().keys().hasOnly(['messageId', 'conversationId', 'participantIds', 'senderId', 'senderName', 'text', 'messageType', 'createdAt']) &&
+                         incoming().keys().hasOnly(['messageId', 'conversationId', 'participantIds', 'senderId', 'senderName', 'text', 'messageType', 'mediaUrl', 'mediaFileName', 'mediaMimeType', 'mediaSizeBytes', 'mediaDurationMs', 'createdAt']) &&
                          isValidDirectMessage(incoming(), conversationId, messageId) &&
                          existsAfter(/databases/$(database)/documents/conversations/$(conversationId)) &&
                          getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds == incoming().participantIds &&
@@ -234,6 +291,36 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    // /call_signals/{signalId} (Real-time incoming/outgoing call signaling)
+    match /call_signals/{signalId} {
+      allow get: if isSignedIn() &&
+                    isValidId(signalId) &&
+                    (resource == null || resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(signalId) &&
+                       incoming().callerId == request.auth.uid &&
+                       incoming().keys().hasAll(['signalId', 'callerId', 'callerName', 'calleeId', 'calleeName', 'callType', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['signalId', 'callerId', 'callerName', 'callerPhoto', 'calleeId', 'calleeName', 'callType', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidCallSignal(incoming(), signalId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(signalId) &&
+                       isValidCallSignal(incoming(), signalId) &&
+                       (existing().callerId == request.auth.uid || existing().calleeId == request.auth.uid) &&
+                       incoming().signalId == existing().signalId &&
+                       incoming().callerId == existing().callerId &&
+                       incoming().calleeId == existing().calleeId &&
+                       incoming().callType == existing().callType &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
     }
 
     // /calls/{callId}
@@ -274,7 +361,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(updateId) && resource.data.userId == request.auth.uid;
     }
 
-    // Legacy collections retained for backward-compatible cleanup of previously seeded demo records
+    // Legacy collections retained for backward-compatible inspection/backup
     match /family_members/{memberId} {
       allow get: if isSignedIn() && isValidId(memberId) && resource.data.userId == request.auth.uid;
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;

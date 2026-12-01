@@ -1,6 +1,12 @@
 package com.family.messenger.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,11 +33,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AssistChip
@@ -43,31 +59,45 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.family.messenger.data.Conversation
+import com.family.messenger.data.ConversationIds
 import com.family.messenger.data.DirectMessage
 import com.family.messenger.data.PublicProfile
 import com.family.messenger.data.UserProfile
+import com.family.messenger.media.FamilyMediaManager
+import com.family.messenger.media.MediaAttachmentPayload
+import com.family.messenger.media.VoicePlaybackState
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -174,7 +204,7 @@ fun FriendsTabContent(
                     ) {
                         UserAvatar(
                             displayName = profile?.displayName ?: "أنا",
-                            photoUrl = profile?.photoUrl.orEmpty(),
+                            photoUrl = if (profile?.customPhotoRemoved == true) "" else profile?.photoUrl.orEmpty(),
                             size = 54.dp,
                             showOnlineBadge = true
                         )
@@ -468,6 +498,8 @@ fun ChatsTabContent(
     onSelectConversation: (Conversation) -> Unit,
     onCloseConversation: () -> Unit,
     onSendMessage: (String, String) -> Unit,
+    onSendAttachment: (MediaAttachmentPayload, String) -> Unit = { _, _ -> },
+    onBannerMessage: (String) -> Unit = {},
     onStartCall: (String, String, String, String) -> Unit,
     onBackToFriends: () -> Unit
 ) {
@@ -479,6 +511,8 @@ fun ChatsTabContent(
             isSending = isSendingMessage,
             onBack = onCloseConversation,
             onSendMessage = onSendMessage,
+            onSendAttachment = onSendAttachment,
+            onBannerMessage = onBannerMessage,
             onStartCall = { callType ->
                 onStartCall(
                     selectedPeer.displayName,
@@ -819,13 +853,182 @@ private fun PrivateConversationScreen(
     isSending: Boolean,
     onBack: () -> Unit,
     onSendMessage: (String, String) -> Unit,
+    onSendAttachment: (MediaAttachmentPayload, String) -> Unit,
+    onBannerMessage: (String) -> Unit,
     onStartCall: (String) -> Unit
 ) {
     BackHandler {
+        FamilyMediaManager.stopVoicePlayback()
+        FamilyMediaManager.stopVoiceNoteRecording(cancel = true)
         onBack()
     }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val conversationId = remember(currentUserId, peer.uid) {
+        ConversationIds.forParticipants(currentUserId, peer.uid)
+    }
+
     var inputText by remember { mutableStateOf("") }
+    var isUploadingMedia by remember { mutableStateOf(false) }
+
+    var pendingPhotoFile by remember { mutableStateOf<File?>(null) }
+    var pendingVideoFile by remember { mutableStateOf<File?>(null) }
+
+    val recordingState by FamilyMediaManager.recordingState.collectAsStateWithLifecycle()
+    val playbackState by FamilyMediaManager.playbackState.collectAsStateWithLifecycle()
+
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(recordingState.isRecording, recordingState.startedAtEpochMs) {
+        if (recordingState.isRecording) {
+            while (true) {
+                recordingElapsedMs = (System.currentTimeMillis() - recordingState.startedAtEpochMs).coerceAtLeast(0L)
+                delay(250L)
+            }
+        } else {
+            recordingElapsedMs = 0L
+        }
+    }
+
+    fun handleSelectedUri(uri: Uri, explicitType: String? = null, durationMs: Long = 0L) {
+        scope.launch {
+            isUploadingMedia = true
+            val uploadResult = FamilyMediaManager.uploadChatAttachment(
+                context = context,
+                conversationId = conversationId,
+                senderId = currentUserId,
+                sourceUri = uri,
+                explicitType = explicitType,
+                durationMs = durationMs
+            )
+            isUploadingMedia = false
+            uploadResult.onSuccess { payload ->
+                onSendAttachment(payload, inputText)
+                inputText = ""
+            }.onFailure { err ->
+                onBannerMessage(err.localizedMessage ?: "تعذر رفع المرفق")
+            }
+        }
+    }
+
+    val visualMediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            handleSelectedUri(uri)
+        }
+    }
+
+    val fileDocumentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            handleSelectedUri(uri, explicitType = "file")
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val file = pendingPhotoFile
+        pendingPhotoFile = null
+        if (success && file != null && file.exists()) {
+            handleSelectedUri(Uri.fromFile(file), explicitType = "image")
+        }
+    }
+
+    val captureVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { success: Boolean ->
+        val file = pendingVideoFile
+        pendingVideoFile = null
+        if (success && file != null && file.exists()) {
+            handleSelectedUri(Uri.fromFile(file), explicitType = "video")
+        }
+    }
+
+    var pendingCameraAction by remember { mutableStateOf<String?>(null) }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val cameraGranted = grants[Manifest.permission.CAMERA] == true
+        val action = pendingCameraAction
+        pendingCameraAction = null
+        if (cameraGranted && action != null) {
+            if (action == "photo") {
+                val (file, uri) = FamilyMediaManager.createCameraPhotoCaptureFile(context)
+                pendingPhotoFile = file
+                takePictureLauncher.launch(uri)
+            } else if (action == "video") {
+                val (file, uri) = FamilyMediaManager.createCameraVideoCaptureFile(context)
+                pendingVideoFile = file
+                captureVideoLauncher.launch(uri)
+            }
+        } else if (!cameraGranted) {
+            onBannerMessage("يلزم منح إذن الكاميرا لالتقاط الصور أو الفيديو")
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            FamilyMediaManager.startVoiceNoteRecording(context).onFailure { err ->
+                onBannerMessage(err.localizedMessage ?: "تعذر بدء التسجيل الصوتي")
+            }
+        } else {
+            onBannerMessage("يلزم منح إذن الميكروفون لتسجيل الرسائل الصوتية")
+        }
+    }
+
+    fun launchCameraAction(action: String) {
+        val needed = mutableListOf(Manifest.permission.CAMERA)
+        if (action == "video") needed.add(Manifest.permission.RECORD_AUDIO)
+        val allGranted = needed.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        if (allGranted) {
+            if (action == "photo") {
+                val (file, uri) = FamilyMediaManager.createCameraPhotoCaptureFile(context)
+                pendingPhotoFile = file
+                takePictureLauncher.launch(uri)
+            } else {
+                val (file, uri) = FamilyMediaManager.createCameraVideoCaptureFile(context)
+                pendingVideoFile = file
+                captureVideoLauncher.launch(uri)
+            }
+        } else {
+            pendingCameraAction = action
+            cameraPermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    fun toggleVoiceRecording() {
+        if (recordingState.isRecording) {
+            val result = FamilyMediaManager.stopVoiceNoteRecording(cancel = false)
+            if (result != null) {
+                val (audioFile, durationMs) = result
+                handleSelectedUri(
+                    uri = Uri.fromFile(audioFile),
+                    explicitType = "audio",
+                    durationMs = durationMs
+                )
+            }
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                FamilyMediaManager.startVoiceNoteRecording(context).onFailure { err ->
+                    onBannerMessage(err.localizedMessage ?: "تعذر بدء التسجيل الصوتي")
+                }
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
     val quickCheckIns = listOf(
         "❤️ طمئنني عنك",
         "🏠 أنا وصلت بخير",
@@ -855,7 +1058,11 @@ private fun PrivateConversationScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     IconButton(
-                        onClick = onBack,
+                        onClick = {
+                            FamilyMediaManager.stopVoicePlayback()
+                            FamilyMediaManager.stopVoiceNoteRecording(cancel = true)
+                            onBack()
+                        },
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("back_to_chats_button")
@@ -968,14 +1175,14 @@ private fun PrivateConversationScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "ابدأ المحادثة الخاصة مع ${peer.displayName} الآن.\nجميع الرسائل مشفرة ومحفوظة وتصل في الوقت الفعلي.",
+                                text = "ابدأ المحادثة الخاصة مع ${peer.displayName} الآن.\nيمكنك إرسال رسائل نصية، صور، ملفات، مقاطع فيديو، أو رسائل صوتية.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
                         }
                     } else {
                         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-                        androidx.compose.runtime.LaunchedEffect(messages.size) {
+                        LaunchedEffect(messages.size) {
                             if (messages.isNotEmpty()) {
                                 listState.scrollToItem(messages.lastIndex)
                             }
@@ -991,10 +1198,206 @@ private fun PrivateConversationScreen(
                             items(messages, key = { it.id.ifBlank { it.messageId } }) { msg ->
                                 DirectMessageBubble(
                                     message = msg,
-                                    isFromMe = msg.senderId == currentUserId
+                                    isFromMe = msg.senderId == currentUserId,
+                                    playbackState = playbackState,
+                                    onToggleVoicePlay = { targetMsg ->
+                                        scope.launch {
+                                            FamilyMediaManager.playOrPauseVoiceNote(context, targetMsg)
+                                                .onFailure { err ->
+                                                    onBannerMessage(err.localizedMessage ?: "تعذر تشغيل الرسالة الصوتية")
+                                                }
+                                        }
+                                    },
+                                    onDownloadAttachment = { targetMsg ->
+                                        scope.launch {
+                                            FamilyMediaManager.downloadAttachmentToCache(context, targetMsg)
+                                                .onSuccess { file ->
+                                                    onBannerMessage("تم حفظ الملف: ${file.name} ✓")
+                                                }
+                                                .onFailure { err ->
+                                                    onBannerMessage(err.localizedMessage ?: "تعذر تنزيل المرفق")
+                                                }
+                                        }
+                                    }
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Active Voice Recording Banner
+        if (recordingState.isRecording) {
+            Surface(
+                color = Color(0xFFFFEBEE),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice_recording_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = null,
+                            tint = Color(0xFFD32F2F)
+                        )
+                        Text(
+                            text = "جارٍ تسجيل رسالة صوتية (${FamilyMediaManager.formatDuration(recordingElapsedMs)})...",
+                            color = Color(0xFFB71C1C),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = { FamilyMediaManager.stopVoiceNoteRecording(cancel = true) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("cancel_voice_note_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "إلغاء التسجيل الصوتي",
+                                tint = Color(0xFF757575)
+                            )
+                        }
+                        Button(
+                            onClick = { toggleVoiceRecording() },
+                            colors = ButtonDefaults.buttonColors(containerColor = FamilyGreen),
+                            modifier = Modifier.testTag("send_voice_note_button")
+                        ) {
+                            Icon(imageVector = Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("إرسال")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Media Attachment & Camera Action Bar
+        Surface(
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        visualMediaPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    enabled = !isSending && !isUploadingMedia,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("attach_gallery_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Image,
+                        contentDescription = "إرفاق صورة أو فيديو من المعرض",
+                        tint = FamilyGreen
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        fileDocumentPickerLauncher.launch(arrayOf("*/*"))
+                    },
+                    enabled = !isSending && !isUploadingMedia,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("attach_file_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AttachFile,
+                        contentDescription = "إرفاق ملف أو مستند",
+                        tint = FamilyGreen
+                    )
+                }
+
+                IconButton(
+                    onClick = { launchCameraAction("photo") },
+                    enabled = !isSending && !isUploadingMedia,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("capture_photo_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = "التقاط صورة بالكاميرا",
+                        tint = FamilyGreen
+                    )
+                }
+
+                IconButton(
+                    onClick = { launchCameraAction("video") },
+                    enabled = !isSending && !isUploadingMedia,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("capture_video_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = "تسجيل فيديو بالكاميرا",
+                        tint = FamilyGreen
+                    )
+                }
+
+                IconButton(
+                    onClick = { toggleVoiceRecording() },
+                    enabled = !isSending && !isUploadingMedia,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (recordingState.isRecording) {
+                                Color(0xFFD32F2F).copy(alpha = 0.16f)
+                            } else {
+                                Color.Transparent
+                            }
+                        )
+                        .testTag("record_voice_note_button")
+                ) {
+                    Icon(
+                        imageVector = if (recordingState.isRecording) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = if (recordingState.isRecording) "إيقاف وإرسال التسجيل الصوتي" else "تسجيل رسالة صوتية",
+                        tint = if (recordingState.isRecording) Color(0xFFD32F2F) else FamilyGreen
+                    )
+                }
+
+                if (isUploadingMedia) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = FamilyGreen,
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = "جارٍ رفع المرفق...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FamilyGreen
+                        )
                     }
                 }
             }
@@ -1014,7 +1417,7 @@ private fun PrivateConversationScreen(
             ) {
                 IconButton(
                     onClick = { onSendMessage("❤️", "heart") },
-                    enabled = !isSending,
+                    enabled = !isSending && !isUploadingMedia,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
@@ -1047,7 +1450,7 @@ private fun PrivateConversationScreen(
                             inputText = ""
                         }
                     },
-                    enabled = inputText.trim().isNotEmpty() && !isSending,
+                    enabled = inputText.trim().isNotEmpty() && !isSending && !isUploadingMedia,
                     shape = CircleShape,
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = FamilyGreen),
@@ -1077,7 +1480,10 @@ private fun PrivateConversationScreen(
 @Composable
 private fun DirectMessageBubble(
     message: DirectMessage,
-    isFromMe: Boolean
+    isFromMe: Boolean,
+    playbackState: VoicePlaybackState,
+    onToggleVoicePlay: (DirectMessage) -> Unit,
+    onDownloadAttachment: (DirectMessage) -> Unit
 ) {
     val bubbleColor = when {
         message.messageType == "heart" -> Color(0xFFFCE4EC)
@@ -1106,7 +1512,9 @@ private fun DirectMessageBubble(
                 bottomStart = if (isFromMe) 4.dp else 18.dp,
                 bottomEnd = if (isFromMe) 18.dp else 4.dp
             ),
-            modifier = Modifier.widthIn(max = 310.dp)
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .testTag("message_bubble_${message.id.ifBlank { message.messageId }}")
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 if (!isFromMe) {
@@ -1116,8 +1524,191 @@ private fun DirectMessageBubble(
                         fontWeight = FontWeight.Bold,
                         color = FamilyGreen
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
+
+                when (message.messageType) {
+                    "image" -> {
+                        if (!message.mediaUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = message.mediaUrl,
+                                contentDescription = message.mediaFileName ?: "صورة مرفقة",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        AttachmentActionRow(
+                            message = message,
+                            textColor = textColor,
+                            onDownload = { onDownloadAttachment(message) }
+                        )
+                    }
+
+                    "video" -> {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Videocam,
+                                    contentDescription = null,
+                                    tint = textColor,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = message.mediaFileName?.takeIf { it.isNotBlank() } ?: "مقطع فيديو",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = FamilyMediaManager.formatFileSize(message.mediaSizeBytes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = textColor.copy(alpha = 0.8f)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDownloadAttachment(message) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("download_attachment_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = "تنزيل الفيديو",
+                                        tint = textColor
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+
+                    "audio" -> {
+                        val isPlayingThis = playbackState.playingMessageId == message.id && playbackState.isPlaying
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { onToggleVoicePlay(message) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.2f))
+                                        .testTag("play_voice_note_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlayingThis) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = if (isPlayingThis) "إيقاف مؤقت للرسالة الصوتية" else "تشغيل الرسالة الصوتية",
+                                        tint = textColor
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isPlayingThis) "جارٍ تشغيل الرسالة الصوتية..." else "رسالة صوتية 🎤",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textColor
+                                    )
+                                    Text(
+                                        text = "المدة: ${FamilyMediaManager.formatDuration(message.mediaDurationMs)} • ${FamilyMediaManager.formatFileSize(message.mediaSizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = textColor.copy(alpha = 0.85f)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDownloadAttachment(message) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("download_attachment_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = "تنزيل الرسالة الصوتية",
+                                        tint = textColor
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+
+                    "file" -> {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = textColor,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = message.mediaFileName?.takeIf { it.isNotBlank() } ?: "ملف مرفق",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = FamilyMediaManager.formatFileSize(message.mediaSizeBytes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = textColor.copy(alpha = 0.8f)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDownloadAttachment(message) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("download_attachment_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = "تنزيل الملف المرفق",
+                                        tint = textColor
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                }
+
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium,
@@ -1130,6 +1721,42 @@ private fun DirectMessageBubble(
                     color = textColor.copy(alpha = 0.75f)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentActionRow(
+    message: DirectMessage,
+    textColor: Color,
+    onDownload: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "${message.mediaFileName ?: "صورة"} (${FamilyMediaManager.formatFileSize(message.mediaSizeBytes)})",
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor.copy(alpha = 0.85f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        OutlinedButton(
+            onClick = onDownload,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("download_attachment_${message.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Download,
+                contentDescription = "حفظ الصورة",
+                tint = textColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("حفظ", style = MaterialTheme.typography.labelSmall, color = textColor)
         }
     }
 }
