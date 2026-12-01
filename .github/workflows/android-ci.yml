@@ -86,6 +86,16 @@ jobs:
         with:
           gradle-version: 8.11.1
 
+      - name: Validate Firebase Cloud Functions
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install and syntax-check Firebase Functions
+        working-directory: functions
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+          npm run lint
+
       - name: Compile Kotlin & Run Automated Unit Tests
         run: gradle :app:compileDebugKotlin :app:testDebugUnitTest --console=plain
 

@@ -311,7 +311,9 @@ class FamilyViewModel(
                 messageType = messageType
             )
             _isSendingMessage.value = false
-            result.onFailure { err ->
+            result.onSuccess {
+                _statusBanner.value = "تم إرسال الرسالة بنجاح ✓"
+            }.onFailure { err ->
                 _statusBanner.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
             }
         }

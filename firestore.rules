@@ -323,6 +323,45 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // WebRTC signaling is readable/writable only by the two users in the parent call.
+    match /call_signals/{signalId}/rtc/{descriptionId} {
+      function isCallParticipant() {
+        return isSignedIn() &&
+          exists(/databases/$(database)/documents/call_signals/$(signalId)) &&
+          (get(/databases/$(database)/documents/call_signals/$(signalId)).data.callerId == request.auth.uid ||
+           get(/databases/$(database)/documents/call_signals/$(signalId)).data.calleeId == request.auth.uid);
+      }
+
+      allow get, list: if isCallParticipant();
+      allow create, update: if isCallParticipant() &&
+        descriptionId in ['offer', 'answer'] &&
+        incoming().keys().hasOnly(['type', 'sdp', 'senderId', 'updatedAt']) &&
+        incoming().type in ['offer', 'answer'] &&
+        incoming().sdp is string && incoming().sdp.size() > 0 && incoming().sdp.size() <= 20000 &&
+        incoming().senderId == request.auth.uid &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow delete: if false;
+    }
+
+    match /call_signals/{signalId}/ice_candidates/{candidateId} {
+      function isCallParticipant() {
+        return isSignedIn() &&
+          exists(/databases/$(database)/documents/call_signals/$(signalId)) &&
+          (get(/databases/$(database)/documents/call_signals/$(signalId)).data.callerId == request.auth.uid ||
+           get(/databases/$(database)/documents/call_signals/$(signalId)).data.calleeId == request.auth.uid);
+      }
+
+      allow get, list: if isCallParticipant();
+      allow create: if isCallParticipant() &&
+        incoming().keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'senderId', 'createdAt']) &&
+        incoming().candidate is string && incoming().candidate.size() > 0 && incoming().candidate.size() <= 4096 &&
+        incoming().sdpMid is string && incoming().sdpMid.size() <= 128 &&
+        incoming().sdpMLineIndex is int && incoming().sdpMLineIndex >= 0 &&
+        incoming().senderId == request.auth.uid &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow update, delete: if false;
+    }
+
     // /calls/{callId}
     match /calls/{callId} {
       allow get: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;

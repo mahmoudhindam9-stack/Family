@@ -2,6 +2,11 @@ package com.family.messenger
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -22,6 +27,8 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -78,6 +85,9 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.delay
 
 private val FamilyGreen = Color(0xFF167C63)
 
@@ -90,6 +100,8 @@ private val FamilyColorScheme = lightColorScheme(
     background = Color(0xFFF7FBF9),
     surface = Color.White
 )
+
+private data class PendingCallRequest(val name: String, val relation: String, val peerUid: String, val type: String)
 
 private enum class FamilyTab(val title: String, val tag: String) {
     CHATS("المحادثات", "nav_tab_chats"),
@@ -144,9 +156,15 @@ private fun AuthenticatedFamilyContainer(
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
 
+    var showPermissionSettings by remember { mutableStateOf(false) }
+    val permissionPrefs = remember {
+        context.getSharedPreferences("family_permission_prefs", android.content.Context.MODE_PRIVATE)
+    }
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { granted ->
+        if (!granted) showPermissionSettings = true
+    }
 
     LaunchedEffect(Unit) {
         FamilyNotificationManager.ensureNotificationChannels(context)
@@ -155,11 +173,22 @@ private fun AuthenticatedFamilyContainer(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
+            if (!granted && !permissionPrefs.getBoolean("notifications_permission_requested", false)) {
+                permissionPrefs.edit().putBoolean("notifications_permission_requested", true).apply()
                 try {
                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } catch (_: Exception) {
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(currentUser.uid) {
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+            if (token.isNotBlank()) {
+                FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+                    .collection("users").document(currentUser.uid)
+                    .set(mapOf("fcmToken" to token), SetOptions.merge())
             }
         }
     }
@@ -191,6 +220,26 @@ private fun AuthenticatedFamilyContainer(
             signOut(credentialManager, coroutineScope)
         }
     )
+
+    if (showPermissionSettings) {
+        AlertDialog(
+            onDismissRequest = { showPermissionSettings = false },
+            title = { Text("تفعيل صلاحيات Family") },
+            text = { Text("إذا رفضت الصلاحية، يمكنك تفعيل الإشعارات أو الكاميرا والميكروفون من إعدادات الهاتف: معلومات التطبيق ← الأذونات.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPermissionSettings = false
+                    val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    }
+                    context.startActivity(settingsIntent)
+                }) { Text("فتح إعدادات التطبيق") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionSettings = false }) { Text("لاحقاً") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -221,9 +270,46 @@ fun FamilyMainScreen(
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val pendingCallAction by FamilyNotificationManager.pendingCallAction.collectAsStateWithLifecycle()
 
+    var pendingCallRequest by remember { mutableStateOf<PendingCallRequest?>(null) }
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val request = pendingCallRequest
+        pendingCallRequest = null
+        val granted = request != null && grants.values.all { it } &&
+            (request.type != "video" || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+        if (request != null && granted) {
+            viewModel.startCall(request.name, request.relation, request.type, request.peerUid)
+        } else if (request != null) {
+            viewModel.showBannerMessage("يلزم السماح بالميكروفون والكاميرا لإجراء المكالمة. فعّل الصلاحيات من إعدادات التطبيق.")
+        }
+    }
+    val requestStartCall: (String, String, String, String) -> Unit = { name, relation, type, peerUid ->
+        val needed = if (type == "video") {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            viewModel.startCall(name, relation, type, peerUid)
+        } else {
+            pendingCallRequest = PendingCallRequest(name, relation, peerUid, type)
+            callPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
         statusBanner?.let {
+            if (it.startsWith("تم إرسال")) {
+                val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
+                tone.startTone(ToneGenerator.TONE_PROP_ACK, 140)
+                delay(180L)
+                tone.release()
+            }
             snackbarHostState.showSnackbar(it)
             viewModel.clearBanner()
         }
@@ -408,7 +494,7 @@ fun FamilyMainScreen(
                                 viewModel.showBannerMessage(msg)
                             },
                             onStartCall = { name, rel, type, peerUid ->
-                                viewModel.startCall(name, rel, type, peerUid)
+                                requestStartCall(name, rel, type, peerUid)
                             },
                             onBackToFriends = {
                                 selectedTab = FamilyTab.FRIENDS
@@ -426,11 +512,11 @@ fun FamilyMainScreen(
                                 selectedTab = FamilyTab.CHATS
                             },
                             onStartCallWithUser = { peer, callType ->
-                                viewModel.startCall(
-                                    memberName = peer.displayName,
-                                    memberRelation = "محادثة خاصة",
-                                    callType = callType,
-                                    peerUid = peer.uid
+                                requestStartCall(
+                                    peer.displayName,
+                                    "محادثة خاصة",
+                                    callType,
+                                    peer.uid
                                 )
                             }
                         )
@@ -440,7 +526,7 @@ fun FamilyMainScreen(
                             directoryUsers = directoryUsers,
                             callsState = callsState,
                             onStartCall = { name, rel, type, peerUid ->
-                                viewModel.startCall(name, rel, type, peerUid)
+                                requestStartCall(name, rel, type, peerUid)
                             },
                             onBackToChats = { selectedTab = FamilyTab.CHATS }
                         )
