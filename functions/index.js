@@ -1,5 +1,6 @@
 const admin = require("firebase-admin");
 const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const { getFirestore } = require("firebase-admin/firestore");
 
 admin.initializeApp();
 
@@ -8,7 +9,7 @@ const REGION = "europe-west1";
 
 async function sendToUser(uid, data) {
   if (!uid) return;
-  const db = admin.firestore();
+  const db = getFirestore(admin.app(), DATABASE_ID);
   const user = await db.collection("users").doc(uid).get();
   const token = user.get("fcmToken");
   if (typeof token !== "string" || !token.trim()) return;
