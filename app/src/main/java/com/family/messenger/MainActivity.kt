@@ -277,7 +277,7 @@ fun FamilyMainScreen(
         val request = pendingCallRequest
         pendingCallRequest = null
         val granted = request != null && grants.values.all { it } &&
-            (request.third != "video" || grants[Manifest.permission.CAMERA] == true)
+            (request.type != "video" || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
         if (request != null && granted) {
             viewModel.startCall(request.name, request.relation, request.type, request.peerUid)
         } else if (request != null) {
