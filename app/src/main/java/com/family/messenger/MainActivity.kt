@@ -54,7 +54,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.family.messenger.auth.SignInScreen
-import com.family.messenger.auth.UsernameSetupScreen
 import com.family.messenger.auth.authStateFlow
 import com.family.messenger.auth.signOut
 import com.family.messenger.data.FamilyRepository
@@ -168,38 +167,35 @@ private fun AuthenticatedFamilyContainer(
             }
         }
         is UiState.Error -> {
-            UsernameSetupScreen(
-                currentUser = currentUser,
-                initialUsername = initialPendingUsername,
-                isSaving = isSavingProfile,
-                errorMessage = state.message,
-                onConfirmUsername = { username, display ->
-                    viewModel.saveUsername(username, display) {
-                        onClearPendingUsername()
-                    }
-                },
-                onSignOut = {
-                    signOut(credentialManager, coroutineScope)
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("تعذر إنشاء ملفك الشخصي: ${state.message}")
+                    Text("تحقق من اتصال الإنترنت وصلاحيات Firestore ثم أعد فتح التطبيق.")
                 }
-            )
+            }
         }
         is UiState.Success -> {
             val profile = state.data
             if (profile == null || profile.username.isBlank()) {
-                UsernameSetupScreen(
-                    currentUser = currentUser,
-                    initialUsername = initialPendingUsername,
-                    isSaving = isSavingProfile,
-                    errorMessage = statusBanner,
-                    onConfirmUsername = { username, display ->
-                        viewModel.saveUsername(username, display) {
-                            onClearPendingUsername()
-                        }
-                    },
-                    onSignOut = {
-                        signOut(credentialManager, coroutineScope)
+                val googleDisplayName = currentUser.displayName?.trim().orEmpty()
+                    .ifBlank { currentUser.email?.substringBefore("@").orEmpty() }
+                    .ifBlank { "مستخدم Family" }
+                    .take(60)
+                val generatedUsername = currentUser.email?.substringBefore("@")
+                    ?.replace(Regex("[^A-Za-z0-9_]"), "_")
+                    ?.trim('_')
+                    ?.take(32)
+                    ?.takeIf { it.length >= 2 }
+                    ?: "user_${currentUser.uid.take(8)}"
+                LaunchedEffect(currentUser.uid) {
+                    viewModel.saveUsername(generatedUsername, googleDisplayName)
+                }
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = FamilyGreen)
+                        Text("جارٍ إنشاء ملفك الشخصي تلقائياً...")
                     }
-                )
+                }
             } else {
                 FamilyMainScreen(
                     viewModel = viewModel,
