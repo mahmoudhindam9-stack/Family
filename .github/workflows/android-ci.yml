@@ -33,7 +33,7 @@ jobs:
           path: .ci-keystore
           key: family-signing-keystore-v1
 
-      - name: Restore unified signing keystore (debug.keystore)
+      - name: Restore and verify existing signing keystore (debug.keystore)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
@@ -42,25 +42,16 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
             cp debug.keystore .ci-keystore/debug.keystore
             echo "Restored keystore from GitHub Secret KEYSTORE_BASE64."
+          elif [ -f .ci-keystore/debug.keystore ]; then
+            cp .ci-keystore/debug.keystore debug.keystore
+            echo "Restored persistent keystore from family-signing-keystore-v1 cache."
           elif [ -f debug.keystore.base64 ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             cp debug.keystore .ci-keystore/debug.keystore
             echo "Restored keystore from debug.keystore.base64."
-          elif [ -f .ci-keystore/debug.keystore ]; then
-            cp .ci-keystore/debug.keystore debug.keystore
-            echo "Restored persistent keystore from GitHub Actions cache."
           else
-            keytool -genkeypair -v \
-              -keystore .ci-keystore/debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            cp .ci-keystore/debug.keystore debug.keystore
-            echo "Generated persistent signing keystore in .ci-keystore/debug.keystore."
+            echo "::error::Original signing key could not be recovered from KEYSTORE_BASE64 or family-signing-keystore-v1 cache. Refusing to generate a new fallback key to avoid publishing an incompatible update."
+            exit 1
           fi
           test -s debug.keystore
 
@@ -95,43 +86,126 @@ jobs:
         with:
           gradle-version: 8.11.1
 
-      - name: Compile Kotlin & Run Unit Tests
+      - name: Compile Kotlin & Run Automated Unit Tests
         run: gradle :app:compileDebugKotlin :app:testDebugUnitTest --console=plain
 
       - name: Build Signed APK
         run: gradle :app:assembleDebug --console=plain
 
-      - name: Prepare Release APK Assets
+      - name: Verify Monotonic versionCode & Signing Certificate Compatibility against Latest Published Release
         run: |
-          VERSION_CODE=$((10 + GITHUB_RUN_NUMBER))
-          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-          cp app/build/outputs/apk/debug/app-debug.apk family-latest.apk
-          cp app/build/outputs/apk/debug/app-debug.apk "Family-v1.0.${GITHUB_RUN_NUMBER}.apk"
+          BUILT_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$BUILT_APK"
 
-      - name: Upload APK Artifact
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -n 1)"
+
+          NEW_CERT_SHA256="$("$APKSIGNER" verify --print-certs "$BUILT_APK" | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF)}')"
+          NEW_VERSION_CODE="$("$AAPT" dump badging "$BUILT_APK" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)"
+          NEW_VERSION_NAME="$("$AAPT" dump badging "$BUILT_APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
+
+          if [ -z "$NEW_CERT_SHA256" ] || [ -z "$NEW_VERSION_CODE" ]; then
+            echo "::error::Failed to inspect built APK certificate or versionCode."
+            exit 1
+          fi
+
+          LATEST_API_URL="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest"
+          if curl -fsSL "$LATEST_API_URL" -o /tmp/latest_release.json; then
+            PREV_TAG="$(jq -r '.tag_name // empty' /tmp/latest_release.json)"
+            PREV_APK_URL="$(jq -r '.assets[]? | select(.name == "family-latest.apk") | .browser_download_url' /tmp/latest_release.json | head -n 1)"
+            if [ -n "$PREV_APK_URL" ] && curl -fsSL "$PREV_APK_URL" -o /tmp/prev-family-latest.apk; then
+              PREV_CERT_SHA256="$("$APKSIGNER" verify --print-certs /tmp/prev-family-latest.apk | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF)}')"
+              PREV_VERSION_CODE="$("$AAPT" dump badging /tmp/prev-family-latest.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)"
+
+              if [ "$NEW_CERT_SHA256" != "$PREV_CERT_SHA256" ]; then
+                echo "::error::Signing certificate mismatch against published release ${PREV_TAG}! Refusing to publish an incompatible APK."
+                exit 1
+              fi
+              echo "Verified APK signing certificate matches published release ${PREV_TAG}."
+
+              if [ -n "$PREV_VERSION_CODE" ] && [ "$NEW_VERSION_CODE" -le "$PREV_VERSION_CODE" ]; then
+                echo "::error::New versionCode (${NEW_VERSION_CODE}) must be strictly greater than published versionCode (${PREV_VERSION_CODE})."
+                exit 1
+              fi
+              echo "Verified monotonic versionCode: ${NEW_VERSION_CODE} > ${PREV_VERSION_CODE}."
+              rm -f /tmp/prev-family-latest.apk
+            fi
+          fi
+
+          echo "VERSION_CODE=${NEW_VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${NEW_VERSION_NAME}" >> "$GITHUB_ENV"
+
+      - name: Prepare Release APK Assets and release.json Metadata
+        run: |
+          BUILT_APK="app/build/outputs/apk/debug/app-debug.apk"
+          TAG_NAME="v${VERSION_NAME}"
+          VERSIONED_APK="Family-${TAG_NAME}.apk"
+          LATEST_APK="family-latest.apk"
+          PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          cp "$BUILT_APK" "$LATEST_APK"
+          cp "$BUILT_APK" "$VERSIONED_APK"
+
+          APK_SHA256="$(sha256sum "$LATEST_APK" | awk '{print tolower($1)}')"
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/${LATEST_APK}"
+          RELEASE_NOTES="تحديث رسمي لتطبيق Family ❤️ (${TAG_NAME} - بناء #${VERSION_CODE}): نظام التحديث التلقائي المباشر من داخل التطبيق مع التحقق من البصمة الرقمية SHA-256 وشهادة التوقيع، والتسجيل التلقائي بحساب Google والمحادثات الخاصة الفورية."
+
+          jq -n \
+            --arg versionName "$VERSION_NAME" \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg tagName "$TAG_NAME" \
+            --arg publishedAt "$PUBLISHED_AT" \
+            --arg apkFileName "$LATEST_APK" \
+            --arg versionedApkFileName "$VERSIONED_APK" \
+            --arg apkSha256 "$APK_SHA256" \
+            --arg releaseNotes "$RELEASE_NOTES" \
+            --arg downloadUrl "$DOWNLOAD_URL" \
+            '{
+              versionName: $versionName,
+              versionCode: $versionCode,
+              tagName: $tagName,
+              publishedAt: $publishedAt,
+              apkFileName: $apkFileName,
+              versionedApkFileName: $versionedApkFileName,
+              apkSha256: $apkSha256,
+              releaseNotes: $releaseNotes,
+              downloadUrl: $downloadUrl
+            }' > release.json
+
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
+          cat release.json
+
+      - name: Upload APK & Metadata Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: family-signed-apk-v1.0.${{ github.run_number }}
+          name: family-signed-apk-${{ env.TAG_NAME }}
           path: |
             family-latest.apk
-            Family-v1.0.${{ github.run_number }}.apk
+            Family-${{ env.TAG_NAME }}.apk
+            release.json
           if-no-files-found: error
 
       - name: Publish New GitHub Release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Family ❤️ v1.0.${{ github.run_number }}
+          tag_name: ${{ env.TAG_NAME }}
+          name: Family ❤️ ${{ env.TAG_NAME }}
           body: |
-            ### إصدار جديد من تطبيق Family ❤️ (v1.0.${{ github.run_number }})
-            - **رقم الإصدار (`versionName`)**: `1.0.${{ github.run_number }}`
+            ### إصدار جديد من تطبيق Family ❤️ (${{ env.TAG_NAME }})
+            - **رقم الإصدار (`versionName`)**: `${{ env.VERSION_NAME }}`
             - **كود البناء (`versionCode`)**: `${{ env.VERSION_CODE }}`
-            - **التسجيل التلقائي والدليل العام**: تسجيل تلقائي بحساب Google وظهور فوري في قائمة المحادثات بدون موافقة يدوية.
-            - **محادثات خاصة فورية**: مراسلة خاصة ثنائية في الوقت الفعلي بين أي مستخدمين مسجلين.
+            - **بصمة الملف (`SHA-256`)**: `${{ env.APK_SHA256 }}`
+            - **التوقيع الرقمي**: موقّع بنفس شهادة التوقيع المعتمدة للإصدارات السابقة لضمان التحديث المباشر من داخل التطبيق دون فقدان الحساب أو المحادثات.
+            - **الملفات المرفقة**:
+              1. `family-latest.apk`
+              2. `Family-${{ env.TAG_NAME }}.apk`
+              3. `release.json`
           files: |
             family-latest.apk
-            Family-v1.0.${{ github.run_number }}.apk
+            Family-${{ env.TAG_NAME }}.apk
+            release.json
           draft: false
           prerelease: false
         env:

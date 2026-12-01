@@ -789,6 +789,8 @@ fun SettingsTabContent(
             }
         }
 
+        com.family.messenger.update.GitHubReleaseUpdateCard()
+
         OutlinedButton(
             onClick = onSignOut,
             shape = RoundedCornerShape(16.dp),

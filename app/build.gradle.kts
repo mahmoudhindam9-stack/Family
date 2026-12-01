@@ -16,8 +16,9 @@ android {
         minSdk = 26
         targetSdk = 35
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        versionCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 3
-        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.1.0"
+        val computedCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 25
+        versionCode = maxOf(computedCode, 25)
+        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.0.15"
         resValue("string", "github_repo_default", System.getenv("GITHUB_REPOSITORY") ?: "mahmoudhindam9-stack/Family")
     }
 
