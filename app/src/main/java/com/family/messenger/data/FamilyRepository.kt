@@ -9,14 +9,17 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 
 class FamilyRepository(private val db: FirebaseFirestore) {
@@ -184,6 +187,47 @@ class FamilyRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    private fun isOfflineError(error: Throwable): Boolean {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError?.code == FirebaseFirestoreException.Code.UNAVAILABLE) return true
+        val msg = error.message?.lowercase().orEmpty()
+        return msg.contains("offline") || msg.contains("unavailable")
+    }
+
+    private suspend fun getDocumentResilient(docRef: com.google.firebase.firestore.DocumentReference): DocumentSnapshot? {
+        try {
+            withTimeoutOrNull(1500L) { db.enableNetwork().await() }
+        } catch (_: Exception) {
+        }
+
+        // Attempt 1 & 2 (handles brief Wi-Fi/LTE handovers or cold gRPC start right after Google Sign-In)
+        for (attempt in 0..1) {
+            try {
+                val snap = withTimeoutOrNull(3500L) { docRef.get().await() }
+                if (snap != null) return snap
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isOfflineError(e)) {
+                    handleFirestoreError(e, OperationType.GET, docRef.path)
+                    throw e
+                }
+                if (attempt == 0) {
+                    delay(700L)
+                }
+            }
+        }
+
+        // Offline fallback: read from local Firestore cache instead of failing login
+        return try {
+            docRef.get(Source.CACHE).await()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun saveUserProfile(
         username: String,
         displayName: String = username,
@@ -198,17 +242,15 @@ class FamilyRepository(private val db: FirebaseFirestore) {
         val cleanStatus = statusMessage.trim().ifBlank { "متاح للعائلة ❤️" }.take(120)
         val cleanFamily = familyName.trim().ifBlank { "عائلتي ❤️" }.take(60)
 
-        val docRef = db.collection("users").document(uid)
-        val existingSnap = try {
-            docRef.get().await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, docRef.path)
-            throw e
+        try {
+            withTimeoutOrNull(2500L) { auth.currentUser?.getIdToken(false)?.await() }
+        } catch (_: Exception) {
         }
 
-        if (!existingSnap.exists()) {
+        val docRef = db.collection("users").document(uid)
+        val existingSnap = getDocumentResilient(docRef)
+
+        if (existingSnap == null || !existingSnap.exists()) {
             val createPayload = mapOf(
                 "userId" to uid,
                 "username" to cleanUsername,
@@ -220,12 +262,16 @@ class FamilyRepository(private val db: FirebaseFirestore) {
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             try {
-                docRef.set(createPayload).await()
+                // Firestore queues writes locally immediately; await server ack with a bounded timeout so offline logins still succeed and auto-sync later
+                val writeTask = docRef.set(createPayload)
+                withTimeoutOrNull(4500L) { writeTask.await() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                handleFirestoreError(e, OperationType.CREATE, docRef.path)
-                throw e
+                if (!isOfflineError(e)) {
+                    handleFirestoreError(e, OperationType.CREATE, docRef.path)
+                    throw e
+                }
             }
 
             if (seedStarterDataIfNew) {
@@ -241,12 +287,15 @@ class FamilyRepository(private val db: FirebaseFirestore) {
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             try {
-                docRef.update(updatePayload).await()
+                val writeTask = docRef.update(updatePayload)
+                withTimeoutOrNull(4500L) { writeTask.await() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                handleFirestoreError(e, OperationType.UPDATE, docRef.path)
-                throw e
+                if (!isOfflineError(e)) {
+                    handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+                    throw e
+                }
             }
         }
 
@@ -275,22 +324,24 @@ class FamilyRepository(private val db: FirebaseFirestore) {
         val key = usernameLookupKey(cleanUser)
         val docRef = db.collection("user_directory").document(key)
         try {
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
+            val snap = getDocumentResilient(docRef)
+            if (snap == null || !snap.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
                     "username" to cleanUser,
                     "displayName" to displayName.trim().ifBlank { cleanUser }.take(60),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.set(payload).await()
+                val task = docRef.set(payload)
+                withTimeoutOrNull(3000L) { task.await() }
             } else if (snap.getString("userId") == uid) {
                 val payload = mapOf(
                     "username" to cleanUser,
                     "displayName" to displayName.trim().ifBlank { cleanUser }.take(60),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.update(payload).await()
+                val task = docRef.update(payload)
+                withTimeoutOrNull(3000L) { task.await() }
             }
         } catch (e: CancellationException) {
             throw e
@@ -321,10 +372,12 @@ class FamilyRepository(private val db: FirebaseFirestore) {
 
     private suspend fun seedInitialFamilySpace(uid: String, userDisplayName: String) {
         try {
-            val existingMembers = db.collection("family_members")
-                .whereEqualTo("userId", uid)
-                .get()
-                .await()
+            val existingMembers = withTimeoutOrNull(3000L) {
+                db.collection("family_members")
+                    .whereEqualTo("userId", uid)
+                    .get()
+                    .await()
+            } ?: return
             if (!existingMembers.isEmpty) return
 
             // Add 2 approved starter family members and 1 pending request
@@ -364,7 +417,8 @@ class FamilyRepository(private val db: FirebaseFirestore) {
                 )
             )
             for (member in starterMembers) {
-                db.collection("family_members").document().set(member).await()
+                val task = db.collection("family_members").document().set(member)
+                withTimeoutOrNull(1500L) { task.await() }
             }
 
             // Add welcome messages in Family Group
@@ -391,7 +445,8 @@ class FamilyRepository(private val db: FirebaseFirestore) {
                 )
             )
             for (msg in welcomeMessages) {
-                db.collection("messages").document().set(msg).await()
+                val task = db.collection("messages").document().set(msg)
+                withTimeoutOrNull(1500L) { task.await() }
             }
 
             // Add starter family update & release info
@@ -418,7 +473,8 @@ class FamilyRepository(private val db: FirebaseFirestore) {
                 )
             )
             for (upd in starterUpdates) {
-                db.collection("updates").document().set(upd).await()
+                val task = db.collection("updates").document().set(upd)
+                withTimeoutOrNull(1500L) { task.await() }
             }
         } catch (e: CancellationException) {
             throw e

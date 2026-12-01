@@ -64,17 +64,28 @@ class FamilyViewModel(
     private val _webRtcManager = MutableStateFlow<WebRtcCallManager?>(null)
     val webRtcManager: StateFlow<WebRtcCallManager?> = _webRtcManager.asStateFlow()
 
-    val profileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
-        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing profile", rootError)
-            emit(UiState.Error(rootError.message ?: "تعذر تحميل الملف الشخصي"))
+    private val _savedProfileOverride = MutableStateFlow<UserProfile?>(null)
+
+    val profileState: StateFlow<UiState<UserProfile?>> = kotlinx.coroutines.flow.combine(
+        repository.observeUserProfile(currentUserId)
+            .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing profile", rootError)
+                emit(UiState.Error(rootError.message ?: "تعذر تحميل الملف الشخصي"))
+            },
+        _savedProfileOverride
+    ) { observed, localOverride ->
+        when {
+            observed is UiState.Success && observed.data != null -> observed
+            localOverride != null -> UiState.Success(localOverride)
+            else -> observed
         }
+    }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -246,11 +257,20 @@ class FamilyViewModel(
                 notificationsEnabled = notificationsEnabled
             )
             _isSavingProfile.value = false
-            result.onSuccess {
+            result.onSuccess { savedProfile ->
+                _savedProfileOverride.value = savedProfile
                 _statusBanner.value = "تم حفظ بيانات الحساب بنجاح ✓"
                 onComplete()
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "حدث خطأ أثناء حفظ اسم المستخدم"
+                val raw = err.localizedMessage.orEmpty()
+                _statusBanner.value = when {
+                    raw.contains("offline", ignoreCase = true) || raw.contains("unavailable", ignoreCase = true) ->
+                        "يرجى التأكد من اتصال الإنترنت ثم المحاولة مرة أخرى."
+                    raw.contains("permission", ignoreCase = true) ->
+                        "تعذر التحقق من صلاحيات الحساب، يرجى إعادة تسجيل الدخول."
+                    raw.isNotBlank() -> raw
+                    else -> "حدث خطأ أثناء حفظ اسم المستخدم"
+                }
             }
         }
     }
