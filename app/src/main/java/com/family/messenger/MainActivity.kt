@@ -101,6 +101,8 @@ private val FamilyColorScheme = lightColorScheme(
     surface = Color.White
 )
 
+private data class PendingCallRequest(val name: String, val relation: String, val peerUid: String, val type: String)
+
 private enum class FamilyTab(val title: String, val tag: String) {
     CHATS("المحادثات", "nav_tab_chats"),
     FRIENDS("المستخدمون", "nav_tab_users"),
@@ -268,7 +270,7 @@ fun FamilyMainScreen(
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val pendingCallAction by FamilyNotificationManager.pendingCallAction.collectAsStateWithLifecycle()
 
-    var pendingCallRequest by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var pendingCallRequest by remember { mutableStateOf<PendingCallRequest?>(null) }
     val callPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -277,7 +279,7 @@ fun FamilyMainScreen(
         val granted = request != null && grants.values.all { it } &&
             (request.third != "video" || grants[Manifest.permission.CAMERA] == true)
         if (request != null && granted) {
-            viewModel.startCall(request.first, "مكالمة خاصة", request.third, request.second)
+            viewModel.startCall(request.name, request.relation, request.type, request.peerUid)
         } else if (request != null) {
             viewModel.showBannerMessage("يلزم السماح بالميكروفون والكاميرا لإجراء المكالمة. فعّل الصلاحيات من إعدادات التطبيق.")
         }
@@ -294,7 +296,7 @@ fun FamilyMainScreen(
         if (missing.isEmpty()) {
             viewModel.startCall(name, relation, type, peerUid)
         } else {
-            pendingCallRequest = Triple(name, peerUid, type)
+            pendingCallRequest = PendingCallRequest(name, relation, peerUid, type)
             callPermissionLauncher.launch(missing.toTypedArray())
         }
     }
