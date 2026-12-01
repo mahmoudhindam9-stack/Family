@@ -603,8 +603,41 @@ test("18. Real-time incoming/outgoing call signals allow caller to ring and call
     })
   );
 
-  // Intruder cannot read or hijack the call signal
+  // Mahmoud and Ahmed can exchange live two-way voice call audio packets
+  await assertSucceeds(
+    mahmoudDb
+      .collection("call_signals")
+      .doc("sig_101")
+      .collection("audio_packets")
+      .doc("slot_mahmoud_1")
+      .set({
+        senderId: MAHMOUD_UID,
+        seq: 1,
+        pcmBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=",
+        sampleRate: 8000,
+        createdAt: later,
+      })
+  );
+
+  await assertSucceeds(
+    ahmedDb
+      .collection("call_signals")
+      .doc("sig_101")
+      .collection("audio_packets")
+      .doc("slot_mahmoud_1")
+      .get()
+  );
+
+  // Intruder cannot read or hijack the call signal or its audio packets
   await assertFails(intruderDb.collection("call_signals").doc("sig_101").get());
+  await assertFails(
+    intruderDb
+      .collection("call_signals")
+      .doc("sig_101")
+      .collection("audio_packets")
+      .doc("slot_mahmoud_1")
+      .get()
+  );
   await assertFails(
     intruderDb.collection("call_signals").doc("sig_101").update({
       status: "ended",

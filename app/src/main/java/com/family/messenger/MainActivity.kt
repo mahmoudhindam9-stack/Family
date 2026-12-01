@@ -70,8 +70,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.family.messenger.auth.SignInScreen
 import com.family.messenger.auth.authStateFlow
 import com.family.messenger.auth.signOut
+import com.family.messenger.calls.FamilyCallAudioEngine
 import com.family.messenger.data.FamilyRepository
 import com.family.messenger.notifications.FamilyNotificationManager
+import com.family.messenger.notifications.FamilyRealtimeListenerService
 import com.family.messenger.ui.ActiveCallOverlay
 import com.family.messenger.ui.CallsTabContent
 import com.family.messenger.ui.ChatsTabContent
@@ -81,6 +83,7 @@ import com.family.messenger.ui.IncomingCallAlertBanner
 import com.family.messenger.ui.SettingsTabContent
 import com.family.messenger.ui.UiState
 import com.family.messenger.ui.UpdatesTabContent
+import com.family.messenger.data.CallSignal
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -114,6 +117,10 @@ private enum class FamilyTab(val title: String, val tag: String) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         FamilyNotificationManager.ensureNotificationChannels(applicationContext)
         FamilyNotificationManager.clearUnreadBadgeCount(applicationContext)
         enableEdgeToEdge()
@@ -124,6 +131,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        FamilyNotificationManager.isAppInForeground = true
+        FamilyNotificationManager.clearUnreadBadgeCount(applicationContext)
+    }
+
+    override fun onPause() {
+        FamilyNotificationManager.isAppInForeground = false
+        super.onPause()
     }
 }
 
@@ -184,12 +202,17 @@ private fun AuthenticatedFamilyContainer(
     }
 
     LaunchedEffect(currentUser.uid) {
-        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-            if (token.isNotBlank()) {
-                FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
-                    .collection("users").document(currentUser.uid)
-                    .set(mapOf("fcmToken" to token), SetOptions.merge())
+        FamilyRealtimeListenerService.startForUser(context, currentUser.uid)
+        try {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (token.isNotBlank()) {
+                    FamilyNotificationManager.saveFcmToken(context, token)
+                    FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+                        .collection("users").document(currentUser.uid)
+                        .set(mapOf("fcmToken" to token), SetOptions.merge())
+                }
             }
+        } catch (_: Exception) {
         }
     }
 
@@ -217,6 +240,8 @@ private fun AuthenticatedFamilyContainer(
         googleEmail = currentUser.email,
         googlePhotoUrl = currentUser.photoUrl?.toString(),
         onSignOut = {
+            FamilyCallAudioEngine.stopCallSession(context)
+            FamilyRealtimeListenerService.stop(context)
             signOut(credentialManager, coroutineScope)
         }
     )
@@ -301,6 +326,35 @@ fun FamilyMainScreen(
         }
     }
 
+    var pendingAnswerSignal by remember { mutableStateOf<CallSignal?>(null) }
+    val answerPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val sig = pendingAnswerSignal
+        pendingAnswerSignal = null
+        if (sig != null) {
+            FamilyNotificationManager.cancelCallNotification(context, sig.id)
+            viewModel.answerIncomingCall(sig)
+        }
+    }
+    val requestAnswerCall: (CallSignal) -> Unit = { signal ->
+        val needed = if (signal.callType == "video") {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            FamilyNotificationManager.cancelCallNotification(context, signal.id)
+            viewModel.answerIncomingCall(signal)
+        } else {
+            pendingAnswerSignal = signal
+            answerPermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
         statusBanner?.let {
@@ -370,6 +424,36 @@ fun FamilyMainScreen(
         }
     }
 
+    LaunchedEffect(selectedPeer?.uid) {
+        FamilyNotificationManager.activeForegroundPeerUid = selectedPeer?.uid
+    }
+
+    // Start/stop real-time two-way call audio engine whenever an active call session changes
+    LaunchedEffect(activeCall?.signalId, activeCall != null) {
+        val session = activeCall
+        if (session == null) {
+            FamilyCallAudioEngine.stopCallSession(context)
+        } else if (session.signalId.isNotBlank()) {
+            FamilyNotificationManager.stopActiveRingtone()
+            FamilyCallAudioEngine.startCallSession(
+                context = context,
+                signalId = session.signalId,
+                currentUserId = viewModel.currentUserId,
+                isOutgoing = session.direction == "outgoing",
+                initialMuted = session.isMuted,
+                initialSpeakerOn = session.isSpeakerOn
+            )
+        }
+    }
+
+    LaunchedEffect(activeCall?.isMuted) {
+        activeCall?.let { FamilyCallAudioEngine.setMuted(it.isMuted) }
+    }
+
+    LaunchedEffect(activeCall?.isSpeakerOn) {
+        activeCall?.let { FamilyCallAudioEngine.setSpeakerphone(context, it.isSpeakerOn) }
+    }
+
     // Handle Answer/Decline actions clicked from the notification shade or lock screen
     LaunchedEffect(pendingCallAction, incomingCalls) {
         val (signalId, answered) = pendingCallAction ?: return@LaunchedEffect
@@ -377,7 +461,7 @@ fun FamilyMainScreen(
         if (matching != null) {
             FamilyNotificationManager.consumePendingCallAction()
             if (answered) {
-                viewModel.answerIncomingCall(matching)
+                requestAnswerCall(matching)
             } else {
                 viewModel.declineIncomingCall(matching)
             }
@@ -454,8 +538,7 @@ fun FamilyMainScreen(
                     IncomingCallAlertBanner(
                         signal = topIncomingCall,
                         onAnswer = { signal ->
-                            FamilyNotificationManager.cancelCallNotification(context, signal.id)
-                            viewModel.answerIncomingCall(signal)
+                            requestAnswerCall(signal)
                         },
                         onDecline = { signal ->
                             FamilyNotificationManager.cancelCallNotification(context, signal.id)

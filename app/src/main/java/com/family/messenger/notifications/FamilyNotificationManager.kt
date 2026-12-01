@@ -17,12 +17,17 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import com.family.messenger.MainActivity
+import com.family.messenger.R
 import com.family.messenger.data.CallSignal
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "FamilyNotifManager"
 private const val PREFS_NAME = "family_notification_prefs"
@@ -56,7 +61,15 @@ object FamilyNotificationManager {
         SoundOption("SOFT_MELODY", "نغمة رنين ناعمة")
     )
 
+    @Volatile
+    var isAppInForeground: Boolean = false
+
+    @Volatile
+    var activeForegroundPeerUid: String? = null
+
     private var activeRingtone: Ringtone? = null
+    private val recentMessageDedupKeys = ConcurrentHashMap<String, Long>()
+    private val recentCallDedupKeys = ConcurrentHashMap<String, Long>()
 
     private val _pendingCallAction = MutableStateFlow<Pair<String, Boolean>?>(null)
     val pendingCallAction: StateFlow<Pair<String, Boolean>?> = _pendingCallAction.asStateFlow()
@@ -160,7 +173,7 @@ object FamilyNotificationManager {
         }
     }
 
-    fun previewSound(context: Context, keyOrUri: String, isRingtone: Boolean): Boolean {
+    fun previewSound(context: Context, keyOrUri: String, isRingtone: Boolean, loop: Boolean = false): Boolean {
         stopActiveRingtone()
         if (!isRingtone && keyOrUri == "SILENT") return true
         return try {
@@ -170,6 +183,15 @@ object FamilyNotificationManager {
                 resolveNotificationSoundUri(keyOrUri)
             } ?: return false
             val ringtone = RingtoneManager.getRingtone(context, uri)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && loop) {
+                ringtone?.isLooping = true
+            }
+            if (isRingtone) {
+                ringtone?.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            }
             activeRingtone = ringtone
             ringtone?.play()
             true
@@ -192,12 +214,12 @@ object FamilyNotificationManager {
 
     fun messageChannelId(soundKey: String): String {
         val sanitized = soundKey.hashCode().toUInt().toString(16)
-        return "family_messages_$sanitized"
+        return "family_messages_v2_$sanitized"
     }
 
     fun callChannelId(ringtoneKey: String): String {
         val sanitized = ringtoneKey.hashCode().toUInt().toString(16)
-        return "family_calls_$sanitized"
+        return "family_calls_v2_$sanitized"
     }
 
     fun ensureNotificationChannels(context: Context) {
@@ -210,13 +232,14 @@ object FamilyNotificationManager {
 
         val msgChannel = NotificationChannel(
             msgChannelId,
-            "رسائل العائلة",
+            "رسائل العائلة الفورية",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "إشعارات الرسائل الخاصة والمرفقات الجديدة"
+            description = "إشعارات الرسائل الخاصة والمرفقات الجديدة في شريط الإشعارات"
             setShowBadge(true)
             enableVibration(true)
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             if (soundKey == "SILENT" || msgSoundUri == null) {
                 setSound(null, null)
             } else {
@@ -238,9 +261,10 @@ object FamilyNotificationManager {
             "مكالمات العائلة الواردة",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "تنبيهات المكالمات الصوتية والمرئية الواردة"
+            description = "رنين وإشعارات المكالمات الصوتية والمرئية الواردة"
             setShowBadge(true)
             enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 800L, 400L, 800L, 400L, 800L)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             if (ringUri != null) {
                 val attrs = AudioAttributes.Builder()
@@ -268,8 +292,16 @@ object FamilyNotificationManager {
         context: Context,
         senderName: String,
         messageText: String,
-        conversationId: String
+        conversationId: String,
+        dedupKey: String? = null
     ): Int {
+        val now = System.currentTimeMillis()
+        val effectiveDedup = dedupKey ?: "$conversationId:$senderName:$messageText"
+        val prevTime = recentMessageDedupKeys.put(effectiveDedup, now)
+        if (prevTime != null && (now - prevTime) < 4000L) {
+            return (conversationId.hashCode() and 0x7FFFFFFF).coerceAtLeast(1001)
+        }
+
         ensureNotificationChannels(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val badgeCount = prefs.getInt(KEY_BADGE_COUNT, 0) + 1
@@ -289,23 +321,31 @@ object FamilyNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val cleanSender = senderName.ifBlank { "رسالة جديدة" }
+        val cleanText = messageText.ifBlank { "أرسل إليك مرفقاً جديداً" }
+        val senderPerson = Person.Builder()
+            .setName(cleanSender)
+            .build()
+        val messagingStyle = NotificationCompat.MessagingStyle(senderPerson)
+            .setConversationTitle("Family • $cleanSender")
+            .addMessage(cleanText, now, senderPerson)
+
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.sym_action_chat)
-            .setContentTitle(senderName.ifBlank { "رسالة جديدة" })
-            .setContentText(messageText.ifBlank { "أرسل إليك مرفقاً جديداً" })
+            .setContentTitle(cleanSender)
+            .setContentText(cleanText)
+            .setTicker("$cleanSender: $cleanText")
+            .setStyle(messagingStyle)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(
-                NotificationCompat.Builder(context, channelId)
-                    .setSmallIcon(android.R.drawable.sym_action_chat)
-                    .setContentTitle("Family")
-                    .setContentText("لديك رسالة جديدة من $senderName")
-                    .build()
-            )
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setNumber(badgeCount)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setWhen(now)
+            .setShowWhen(true)
             .setContentIntent(pendingOpen)
 
         val soundUri = resolveNotificationSoundUri(soundKey)
@@ -325,12 +365,18 @@ object FamilyNotificationManager {
         context: Context,
         signal: CallSignal
     ): Int {
+        val now = System.currentTimeMillis()
+        val prevTime = recentCallDedupKeys.put(signal.id, now)
+        if (prevTime != null && (now - prevTime) < 3500L) {
+            return (signal.id.hashCode() and 0x7FFFFFFF).coerceAtLeast(2001)
+        }
+
         ensureNotificationChannels(context)
         val ringtoneKey = getSelectedCallRingtoneKey(context)
         val channelId = callChannelId(ringtoneKey)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_SIGNAL_ID, signal.id)
         }
         val fullScreenPending = PendingIntent.getActivity(
@@ -362,32 +408,39 @@ object FamilyNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val callTypeLabel = if (signal.callType == "video") "مكالمة فيديو واردة" else "مكالمة صوتية واردة"
+        val callerTitle = signal.callerName.ifBlank { "عضو العائلة" }
+        val callTypeLabel = if (signal.callType == "video") "مكالمة فيديو واردة الآن..." else "مكالمة صوتية واردة الآن..."
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(signal.callerName.ifBlank { "عضو العائلة" })
+            .setContentTitle("📞 $callerTitle")
             .setContentText(callTypeLabel)
+            .setTicker("مكالمة واردة من $callerTitle")
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(true)
+            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
             .setFullScreenIntent(fullScreenPending, true)
             .setContentIntent(fullScreenPending)
-            .addAction(android.R.drawable.sym_call_incoming, "رد", answerPending)
+            .addAction(android.R.drawable.sym_call_incoming, "رد على المكالمة", answerPending)
             .addAction(android.R.drawable.sym_call_missed, "رفض", declinePending)
-            .build()
+            .build().apply {
+                flags = flags or Notification.FLAG_INSISTENT or Notification.FLAG_ONGOING_EVENT
+            }
 
         val notificationId = (signal.id.hashCode() and 0x7FFFFFFF).coerceAtLeast(2001)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.notify(notificationId, notification)
 
-        previewSound(context, ringtoneKey, isRingtone = true)
+        // Play audible looping ringtone immediately so user hears the call even if notification channel sound is muted
+        previewSound(context, ringtoneKey, isRingtone = true, loop = true)
         return notificationId
     }
 
     fun cancelCallNotification(context: Context, signalId: String) {
         stopActiveRingtone()
+        recentCallDedupKeys.remove(signalId)
         val notificationId = (signalId.hashCode() and 0x7FFFFFFF).coerceAtLeast(2001)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.cancel(notificationId)
@@ -402,7 +455,7 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
             FamilyNotificationManager.ACTION_ANSWER_CALL -> {
                 FamilyNotificationManager.recordCallActionFromNotification(signalId, answered = true)
                 val openApp = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra(FamilyNotificationManager.EXTRA_SIGNAL_ID, signalId)
                 }
                 try {
@@ -412,6 +465,20 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
             }
             FamilyNotificationManager.ACTION_DECLINE_CALL -> {
                 FamilyNotificationManager.recordCallActionFromNotification(signalId, answered = false)
+                // Also update Firestore directly in case the app UI is completely closed
+                try {
+                    val db = FirebaseFirestore.getInstance(
+                        context.applicationContext.getString(R.string.firestore_database_id)
+                    )
+                    db.collection("call_signals").document(signalId)
+                        .update(
+                            mapOf(
+                                "status" to "declined",
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                } catch (_: Exception) {
+                }
             }
         }
     }

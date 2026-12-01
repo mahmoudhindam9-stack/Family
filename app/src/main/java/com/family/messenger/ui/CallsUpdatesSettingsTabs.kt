@@ -82,6 +82,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.family.messenger.calls.FamilyCallAudioEngine
 import com.family.messenger.data.CallRecord
 import com.family.messenger.data.CallSignal
 import com.family.messenger.data.DataBackup
@@ -431,6 +433,7 @@ fun ActiveCallOverlay(
     val mins = secondsElapsed / 60
     val secs = secondsElapsed % 60
     val timerFormatted = String.format(Locale.US, "%02d:%02d", mins, secs)
+    val callAudioStatus by FamilyCallAudioEngine.callAudioStatus.collectAsStateWithLifecycle()
 
     Box(
         modifier = Modifier
@@ -487,7 +490,7 @@ fun ActiveCallOverlay(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "${session.memberRelation} • متصل ($timerFormatted)",
+                    text = "${session.memberRelation} • $callAudioStatus ($timerFormatted)",
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White.copy(alpha = 0.85f)
                 )

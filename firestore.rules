@@ -362,6 +362,26 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Live full-duplex call audio frames exchanged between the two call participants
+    match /call_signals/{signalId}/audio_packets/{packetId} {
+      function isCallParticipant() {
+        return isSignedIn() &&
+          exists(/databases/$(database)/documents/call_signals/$(signalId)) &&
+          (get(/databases/$(database)/documents/call_signals/$(signalId)).data.callerId == request.auth.uid ||
+           get(/databases/$(database)/documents/call_signals/$(signalId)).data.calleeId == request.auth.uid);
+      }
+
+      allow get, list: if isCallParticipant();
+      allow create, update: if isCallParticipant() &&
+        incoming().keys().hasOnly(['senderId', 'seq', 'pcmBase64', 'sampleRate', 'createdAt']) &&
+        incoming().senderId == request.auth.uid &&
+        incoming().seq is int && incoming().seq >= 0 &&
+        incoming().pcmBase64 is string && incoming().pcmBase64.size() > 0 && incoming().pcmBase64.size() <= 65536 &&
+        incoming().sampleRate is int && incoming().sampleRate >= 8000 && incoming().sampleRate <= 48000 &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow delete: if isCallParticipant();
+    }
+
     // /calls/{callId}
     match /calls/{callId} {
       allow get: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;
