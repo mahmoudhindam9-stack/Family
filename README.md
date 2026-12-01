@@ -1,22 +1,20 @@
 # Family ❤️
 
-Real-time Android messenger built with Kotlin, Jetpack Compose, Firebase Authentication (Google Sign-In via Credential Manager), and Cloud Firestore.
+Private family messenger for one closed group of up to five approved members.
 
-## Core Architecture & Features
+## Project status
 
-- **Automatic Google Registration**: Any user who signs in with their Google account is immediately and idempotently registered in Firestore without manual username forms, administrator approval, invitations, or account limits.
-- **Global Registered Users Directory (`/public_profiles/{uid}`)**: Every authenticated user automatically appears in the real-time directory with their Google display name and profile picture while private email addresses remain isolated in `/users/{userId}`.
-- **Direct 1-to-1 Real-Time Messaging (`/conversations/{conversationId}/messages/{messageId}`)**: Tap any registered user in the Chats or Users tab to immediately open or create a deterministic private conversation and exchange real-time messages across devices.
-- **Zero-Trust Firestore Security Rules**: Enforces strict participant membership for private conversations and messages, prevents sender identity spoofing, and isolates private user account data.
+Initial Android project scaffold. Messaging, media delivery, voice/video calling, account approval, and production update delivery are planned milestones and are not yet production-ready.
 
-## Android Configuration
+## Android
 - Application ID: `com.family.messenger`
-- Kotlin + Jetpack Compose (Material 3)
-- Minimum SDK: 26 | Target & Compile SDK: 35
+- Version: `1.0.0` (versionCode 1)
+- Kotlin + Jetpack Compose
 
-## Build & Verify
-```bash
-gradle :app:compileDebugKotlin
-gradle :app:testDebugUnitTest
-gradle :app:assembleDebug
-```
+## Build
+Open in Android Studio with JDK 17 and Android SDK 35, then build the `app` configuration.
+
+## Releases and updates
+Signed APKs will be distributed through GitHub Releases. Standard Android sideload updates require user confirmation and the same signing certificate as the installed app.
+
+Never commit signing keys, passwords, or backend service-role secrets. Enforce the five-member family limit server-side.

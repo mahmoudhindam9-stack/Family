@@ -1,29 +1,27 @@
 package com.family.messenger.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.family.messenger.call.CallHardwareController
+import com.family.messenger.call.WebRtcCallManager
 import com.family.messenger.data.CallRecord
-import com.family.messenger.data.CallSignal
-import com.family.messenger.data.Conversation
-import com.family.messenger.data.ConversationIds
-import com.family.messenger.data.DataBackup
-import com.family.messenger.data.DirectMessage
-import com.family.messenger.data.FamilyDataSource
+import com.family.messenger.data.CallSession
+import com.family.messenger.data.ChatMessage
+import com.family.messenger.data.FamilyMember
+import com.family.messenger.data.FamilyRepository
 import com.family.messenger.data.FamilyUpdate
-import com.family.messenger.data.PublicProfile
 import com.family.messenger.data.UserProfile
-import com.family.messenger.media.MediaAttachmentPayload
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -35,24 +33,36 @@ sealed interface UiState<out T> {
 }
 
 data class ActiveCallSession(
-    val signalId: String = "",
-    val peerUid: String = "",
+    val sessionId: String = "",
     val memberName: String,
+    val memberUsername: String = "",
     val memberRelation: String,
     val callType: String, // "voice" or "video"
-    val direction: String = "outgoing",
+    val status: String = "ringing", // "ringing", "connected", "ended", "rejected"
+    val isCaller: Boolean = true,
+    val hasRemotePeer: Boolean = false,
     val isMuted: Boolean = false,
-    val isSpeakerOn: Boolean = true,
-    val isVideoEnabled: Boolean = true
+    val isSpeakerOn: Boolean = false,
+    val isVideoEnabled: Boolean = false,
+    val isRemoteVideoEnabled: Boolean = false,
+    val isFrontCamera: Boolean = true,
+    val endedByName: String = "",
+    val endedByMe: Boolean = false,
+    val elapsedSeconds: Long = 0L
 )
 
 class FamilyViewModel(
-    private val repository: FamilyDataSource,
-    val currentUserId: String,
-    private val googleDisplayName: String? = null,
-    private val googleEmail: String? = null,
-    private val googlePhotoUrl: String? = null
+    private val appContext: Context,
+    private val repository: FamilyRepository,
+    private val currentUserId: String,
+    initialPendingUsername: String = ""
 ) : ViewModel() {
+
+    val hardwareController = CallHardwareController(appContext)
+    val isProximityNear: StateFlow<Boolean> = hardwareController.isProximityNear
+
+    private val _webRtcManager = MutableStateFlow<WebRtcCallManager?>(null)
+    val webRtcManager: StateFlow<WebRtcCallManager?> = _webRtcManager.asStateFlow()
 
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
         .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
@@ -62,7 +72,7 @@ class FamilyViewModel(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
-            logWarn("Error observing profile", rootError)
+            Log.w(TAG, "Error observing profile", rootError)
             emit(UiState.Error(rootError.message ?: "تعذر تحميل الملف الشخصي"))
         }
         .stateIn(
@@ -71,16 +81,16 @@ class FamilyViewModel(
             initialValue = UiState.Loading
         )
 
-    val directoryState: StateFlow<UiState<List<PublicProfile>>> = repository.observePublicDirectory()
-        .map<List<PublicProfile>, UiState<List<PublicProfile>>> { UiState.Success(it) }
+    val membersState: StateFlow<UiState<List<FamilyMember>>> = repository.observeFamilyMembers(currentUserId)
+        .map<List<FamilyMember>, UiState<List<FamilyMember>>> { UiState.Success(it) }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
-            logWarn("Error observing public user directory", rootError)
-            emit(UiState.Error(rootError.message ?: "تعذر تحميل دليل المستخدمين المسجلين"))
+            Log.w(TAG, "Error observing family members", rootError)
+            emit(UiState.Error(rootError.message ?: "تعذر تحميل قائمة الأسرة"))
         }
         .stateIn(
             scope = viewModelScope,
@@ -88,67 +98,21 @@ class FamilyViewModel(
             initialValue = UiState.Loading
         )
 
-    val conversationsState: StateFlow<UiState<List<Conversation>>> = repository.observeConversations(currentUserId)
-        .map<List<Conversation>, UiState<List<Conversation>>> { UiState.Success(it) }
+    val messagesState: StateFlow<UiState<List<ChatMessage>>> = repository.observeMessages(currentUserId)
+        .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
-            logWarn("Error observing conversations", rootError)
+            Log.w(TAG, "Error observing messages", rootError)
             emit(UiState.Error(rootError.message ?: "تعذر تحميل المحادثات"))
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
-        )
-
-    val incomingCallsState: StateFlow<List<CallSignal>> = repository.observeIncomingCallSignals(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            logWarn("Error observing incoming call signals", firestoreError ?: error)
-            emit(emptyList())
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = emptyList()
-        )
-
-    private val _selectedPeer = MutableStateFlow<PublicProfile?>(null)
-    val selectedPeer: StateFlow<PublicProfile?> = _selectedPeer.asStateFlow()
-
-    private val _selectedConversationId = MutableStateFlow("")
-    val selectedConversationId: StateFlow<String> = _selectedConversationId.asStateFlow()
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val activeMessagesState: StateFlow<UiState<List<DirectMessage>>> = _selectedConversationId
-        .flatMapLatest { convId ->
-            if (convId.isBlank()) {
-                flowOf<UiState<List<DirectMessage>>>(UiState.Success(emptyList()))
-            } else {
-                repository.observeConversationMessages(convId, currentUserId)
-                    .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        val rootError = firestoreError ?: error
-                        logWarn("Error observing messages for $convId", rootError)
-                        emit(UiState.Error(rootError.message ?: "تعذر تحميل الرسائل"))
-                    }
-            }
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Success(emptyList())
         )
 
     val callsState: StateFlow<UiState<List<CallRecord>>> = repository.observeCalls(currentUserId)
@@ -159,7 +123,7 @@ class FamilyViewModel(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
-            logWarn("Error observing calls", rootError)
+            Log.w(TAG, "Error observing calls", rootError)
             emit(UiState.Error(rootError.message ?: "تعذر تحميل سجل المكالمات"))
         }
         .stateIn(
@@ -176,7 +140,7 @@ class FamilyViewModel(
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
-            logWarn("Error observing updates", rootError)
+            Log.w(TAG, "Error observing updates", rootError)
             emit(UiState.Error(rootError.message ?: "تعذر تحميل التحديثات"))
         }
         .stateIn(
@@ -185,374 +149,689 @@ class FamilyViewModel(
             initialValue = UiState.Loading
         )
 
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
     private val _isSavingProfile = MutableStateFlow(false)
     val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
-
-    private val _isSendingMessage = MutableStateFlow(false)
-    val isSendingMessage: StateFlow<Boolean> = _isSendingMessage.asStateFlow()
-
-    private val _isCreatingBackup = MutableStateFlow(false)
-    val isCreatingBackup: StateFlow<Boolean> = _isCreatingBackup.asStateFlow()
-
-    private val _lastCreatedBackup = MutableStateFlow<DataBackup?>(null)
-    val lastCreatedBackup: StateFlow<DataBackup?> = _lastCreatedBackup.asStateFlow()
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _selectedConversationId = MutableStateFlow("family_group")
+    val selectedConversationId: StateFlow<String> = _selectedConversationId.asStateFlow()
+
+    private val _selectedConversationTitle = MutableStateFlow("محادثة العائلة ❤️")
+    val selectedConversationTitle: StateFlow<String> = _selectedConversationTitle.asStateFlow()
+
     private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
     val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
 
+    private val _incomingCall = MutableStateFlow<CallSession?>(null)
+    val incomingCall: StateFlow<CallSession?> = _incomingCall.asStateFlow()
+
+    private var activeSessionJob: Job? = null
+    private var iceCandidatesJob: Job? = null
+    private var callTimerJob: Job? = null
+    private var cameraFacingJob: Job? = null
+    private var incomingCallsJob: Job? = null
+
+    private val processedIceIds = mutableSetOf<String>()
+    private val loggedSessionIds = mutableSetOf<String>()
+    private var remoteOfferApplied = false
+    private var remoteAnswerApplied = false
+
     init {
-        // Automatically register the signed-in Google user.
-        // IMPORTANT DATA PROTECTION: Never delete demo or legacy user data automatically on login!
-        if (currentUserId.isNotBlank()) {
-            viewModelScope.launch {
-                repository.autoRegisterGoogleUser(
-                    uid = currentUserId,
-                    googleDisplayName = googleDisplayName,
-                    googleEmail = googleEmail,
-                    googlePhotoUrl = googlePhotoUrl
-                ).onFailure { err ->
-                    logWarn("Auto registration failed", err)
-                }
-            }
+        if (initialPendingUsername.trim().length >= 2) {
+            saveUsername(initialPendingUsername.trim(), initialPendingUsername.trim())
         }
+        startObservingIncomingCalls()
     }
 
-    fun updateSearchQuery(query: String) {
-        _searchQuery.value = query
+    private fun startObservingIncomingCalls() {
+        incomingCallsJob?.cancel()
+        incomingCallsJob = viewModelScope.launch {
+            repository.observeCallSessions(currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(TAG, "Error observing incoming calls", error)
+                }
+                .collect { sessions ->
+                    val now = System.currentTimeMillis()
+                    val ringingForMe = sessions.firstOrNull { s ->
+                        s.calleeUid == currentUserId &&
+                            s.status == "ringing" &&
+                            (s.createdAt == null || now - s.createdAt.toDate().time < 120_000L)
+                    }
+
+                    val currentActive = _activeCall.value
+                    if (currentActive == null && ringingForMe != null) {
+                        _incomingCall.value = ringingForMe
+                        hardwareController.startIncomingAlert()
+                    } else {
+                        val currentIncoming = _incomingCall.value
+                        if (currentIncoming != null) {
+                            val updatedIncoming = sessions.firstOrNull { it.id == currentIncoming.id }
+                            if (updatedIncoming == null || updatedIncoming.status != "ringing") {
+                                _incomingCall.value = null
+                                hardwareController.stopIncomingAlert()
+                            } else {
+                                _incomingCall.value = updatedIncoming
+                            }
+                        }
+                    }
+                }
+        }
     }
 
     fun clearBanner() {
         _statusBanner.value = null
     }
 
-    fun showBannerMessage(message: String) {
-        _statusBanner.value = message
-    }
-
-    private fun resolveMyCurrentDisplayName(): String {
-        val myProfile = (profileState.value as? UiState.Success)?.data
-        return myProfile?.displayName?.takeIf { it.isNotBlank() }
-            ?: googleDisplayName?.takeIf { it.isNotBlank() }
-            ?: "مستخدم Family"
-    }
-
-    private fun resolveMyCurrentPhotoUrl(): String {
-        val myProfile = (profileState.value as? UiState.Success)?.data
-        if (myProfile != null) {
-            return if (myProfile.customPhotoRemoved) "" else myProfile.photoUrl
-        }
-        return googlePhotoUrl.orEmpty()
-    }
-
-    fun openPrivateConversation(peer: PublicProfile) {
-        if (peer.uid.isBlank() || peer.uid == currentUserId) return
-        val convId = ConversationIds.forParticipants(currentUserId, peer.uid)
-        _selectedPeer.value = peer
-        _selectedConversationId.value = convId
-
-        val myName = resolveMyCurrentDisplayName()
-        val myPhoto = resolveMyCurrentPhotoUrl()
-
-        viewModelScope.launch {
-            repository.ensurePrivateConversation(
-                currentUserId = currentUserId,
-                currentUserName = myName,
-                currentUserPhoto = myPhoto,
-                peerProfile = peer
-            ).onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "تعذر فتح المحادثة الخاصة"
-            }
-        }
-    }
-
-    fun openConversationFromSummary(conversation: Conversation) {
-        val peerUid = conversation.otherParticipantUid(currentUserId)
-        if (peerUid.isBlank() || peerUid == currentUserId) return
-        val directoryUsers = (directoryState.value as? UiState.Success)?.data ?: emptyList()
-        val lookup = directoryUsers.associateBy { it.uid }
-        val peerProfile = lookup[peerUid] ?: PublicProfile(
-            id = peerUid,
-            uid = peerUid,
-            displayName = conversation.otherParticipantName(currentUserId, lookup),
-            photoUrl = conversation.otherParticipantPhoto(currentUserId, lookup)
-        )
-        openPrivateConversation(peerProfile)
-    }
-
-    fun closeActiveConversation() {
-        _selectedPeer.value = null
-        _selectedConversationId.value = ""
-    }
-
-    fun sendMessage(text: String, messageType: String = "text") {
-        val clean = text.trim()
-        val peer = _selectedPeer.value
-        if (clean.isEmpty() || peer == null || peer.uid.isBlank() || peer.uid == currentUserId) return
-
-        val senderName = resolveMyCurrentDisplayName()
-        val senderPhoto = resolveMyCurrentPhotoUrl()
-
-        viewModelScope.launch {
-            _isSendingMessage.value = true
-            val result = repository.sendDirectMessage(
-                currentUserId = currentUserId,
-                currentUserName = senderName,
-                currentUserPhoto = senderPhoto,
-                peerUid = peer.uid,
-                peerName = peer.displayName,
-                peerPhoto = peer.photoUrl,
-                text = clean,
-                messageType = messageType
-            )
-            _isSendingMessage.value = false
-            result.onSuccess {
-                _statusBanner.value = "تم إرسال الرسالة بنجاح ✓"
-            }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "تعذر إرسال الرسالة"
-            }
-        }
-    }
-
-    fun sendMediaAttachment(
-        payload: MediaAttachmentPayload,
-        caption: String = ""
-    ) {
-        val peer = _selectedPeer.value
-        if (peer == null || peer.uid.isBlank() || peer.uid == currentUserId) return
-
-        val senderName = resolveMyCurrentDisplayName()
-        val senderPhoto = resolveMyCurrentPhotoUrl()
-        val messageText = caption.trim().ifBlank {
-            when (payload.messageType) {
-                "image" -> "📷 صورة: ${payload.mediaFileName}"
-                "video" -> "🎥 فيديو: ${payload.mediaFileName}"
-                "audio" -> "🎤 رسالة صوتية"
-                else -> "📎 ملف: ${payload.mediaFileName}"
-            }
-        }
-
-        viewModelScope.launch {
-            _isSendingMessage.value = true
-            val result = repository.sendDirectMessage(
-                currentUserId = currentUserId,
-                currentUserName = senderName,
-                currentUserPhoto = senderPhoto,
-                peerUid = peer.uid,
-                peerName = peer.displayName,
-                peerPhoto = peer.photoUrl,
-                text = messageText,
-                messageType = payload.messageType,
-                mediaUrl = payload.mediaUrl,
-                mediaFileName = payload.mediaFileName,
-                mediaMimeType = payload.mediaMimeType,
-                mediaSizeBytes = payload.mediaSizeBytes,
-                mediaDurationMs = payload.mediaDurationMs
-            )
-            _isSendingMessage.value = false
-            result.onSuccess {
-                _statusBanner.value = "تم إرسال المرفق بنجاح ✓"
-            }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "تعذر إرسال المرفق"
-            }
-        }
-    }
-
-    fun saveProfileSettings(
+    fun saveUsername(
         username: String,
         displayName: String,
         statusMessage: String = "متاح للعائلة ❤️",
-        familyName: String = "Family ❤️",
+        familyName: String = "عائلتي ❤️",
         notificationsEnabled: Boolean = true,
-        notificationSoundUri: String? = null,
-        callRingtoneUri: String? = null,
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isSavingProfile.value = true
-            val myProfile = (profileState.value as? UiState.Success)?.data
-            val currentPhoto = if (myProfile != null) {
-                if (myProfile.customPhotoRemoved) "" else myProfile.photoUrl
-            } else {
-                googlePhotoUrl
-            }
             val result = repository.saveUserProfile(
                 username = username,
                 displayName = displayName,
                 statusMessage = statusMessage,
                 familyName = familyName,
-                notificationsEnabled = notificationsEnabled,
-                photoUrl = currentPhoto,
-                email = googleEmail,
-                customPhotoRemoved = myProfile?.customPhotoRemoved,
-                notificationSoundUri = notificationSoundUri ?: myProfile?.notificationSoundUri,
-                callRingtoneUri = callRingtoneUri ?: myProfile?.callRingtoneUri
+                notificationsEnabled = notificationsEnabled
             )
             _isSavingProfile.value = false
             result.onSuccess {
-                _statusBanner.value = "تم تحديث الملف الشخصي بنجاح ✓"
+                _statusBanner.value = "تم حفظ بيانات الحساب بنجاح ✓"
                 onComplete()
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "حدث خطأ أثناء حفظ البيانات"
+                _statusBanner.value = err.localizedMessage ?: "حدث خطأ أثناء حفظ اسم المستخدم"
             }
         }
     }
 
-    fun updateProfilePhoto(newPhotoUrl: String) {
-        if (newPhotoUrl.isBlank()) return
+    fun addMember(username: String, displayName: String, relation: String, asPending: Boolean) {
         viewModelScope.launch {
-            _isSavingProfile.value = true
-            val result = repository.updateProfilePicture(photoUrl = newPhotoUrl, removed = false)
-            _isSavingProfile.value = false
-            result.onSuccess {
-                _statusBanner.value = "تم تحديث الصورة الشخصية بنجاح ✓"
+            val currentApprovedCount = (membersState.value as? UiState.Success)?.data
+                ?.count { it.status == "approved" } ?: 0
+            val targetStatus = if (asPending || currentApprovedCount >= 5) "pending" else "approved"
+
+            repository.addFamilyMember(
+                username = username,
+                displayName = displayName,
+                relation = relation,
+                status = targetStatus
+            ).onSuccess {
+                _statusBanner.value = if (targetStatus == "approved") {
+                    "تمت إضافة $displayName إلى العائلة المعتمدة ❤️"
+                } else {
+                    "تم إرسال طلب تفعيل $displayName (بانتظار الموافقة)"
+                }
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "تعذر تحديث الصورة الشخصية"
+                _statusBanner.value = err.localizedMessage ?: "تعذر إضافة الفرد"
             }
         }
     }
 
-    fun removeProfilePhoto() {
+    fun approveMember(member: FamilyMember) {
         viewModelScope.launch {
-            _isSavingProfile.value = true
-            val result = repository.updateProfilePicture(photoUrl = "", removed = true)
-            _isSavingProfile.value = false
-            result.onSuccess {
-                _statusBanner.value = "تمت إزالة الصورة الشخصية بنجاح ✓"
+            val currentApprovedCount = (membersState.value as? UiState.Success)?.data
+                ?.count { it.status == "approved" } ?: 0
+            if (currentApprovedCount >= 5) {
+                _statusBanner.value = "الحد الأقصى لمجموعة العائلة هو 5 أعضاء معتمدين"
+                return@launch
+            }
+            repository.approveFamilyMember(member.id).onSuccess {
+                _statusBanner.value = "تم اعتماد ${member.displayName} في العائلة ✓"
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "تعذر إزالة الصورة الشخصية"
+                _statusBanner.value = err.localizedMessage ?: "تعذر اعتماد الحساب"
             }
         }
     }
 
-    fun updateSoundPreferences(
-        notificationSoundKey: String,
-        callRingtoneKey: String
-    ) {
-        val myProfile = (profileState.value as? UiState.Success)?.data
-        saveProfileSettings(
-            username = myProfile?.username ?: "",
-            displayName = myProfile?.displayName ?: googleDisplayName.orEmpty(),
-            statusMessage = myProfile?.statusMessage ?: "متاح للعائلة ❤️",
-            familyName = myProfile?.familyName ?: "Family ❤️",
-            notificationsEnabled = myProfile?.notificationsEnabled ?: true,
-            notificationSoundUri = notificationSoundKey,
-            callRingtoneUri = callRingtoneKey
-        )
-    }
-
-    fun createFullDataBackup(reason: String = "manual_full_backup") {
+    fun removeMember(member: FamilyMember) {
         viewModelScope.launch {
-            _isCreatingBackup.value = true
-            val result = repository.createFullUserDataBackup(currentUserId, reason)
-            _isCreatingBackup.value = false
-            result.onSuccess { backup ->
-                _lastCreatedBackup.value = backup
-                _statusBanner.value = "تم إنشاء نسخة احتياطية كاملة (${backup.recordCount} عنصر) ✓"
-            }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "تعذر إنشاء النسخة الاحتياطية"
+            repository.deleteFamilyMember(member.id).onSuccess {
+                _statusBanner.value = "تم حذف ${member.displayName} من القائمة"
             }
         }
+    }
+
+    fun selectConversation(conversationId: String, title: String) {
+        _selectedConversationId.value = conversationId
+        _selectedConversationTitle.value = title
+    }
+
+    fun sendMessage(text: String, messageType: String = "text") {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val senderName = (profileState.value as? UiState.Success)?.data?.displayName?.ifBlank { "أنا" } ?: "أنا"
+        val convId = _selectedConversationId.value
+        val convTitle = _selectedConversationTitle.value
+
+        viewModelScope.launch {
+            repository.sendMessage(
+                conversationId = convId,
+                conversationTitle = convTitle,
+                senderName = senderName,
+                text = clean,
+                isFromMe = true,
+                messageType = messageType
+            ).onSuccess {
+                delay(1200L)
+                val replier = if (convId == "family_group") {
+                    "ست الحبايب (أمي)"
+                } else {
+                    convTitle
+                }
+                val replyText = when {
+                    messageType == "heart" || clean.contains("❤️") -> "حبيبي ربنا يحفظك ويبارك فيك ❤️"
+                    messageType == "checkin" -> "الحمد لله، طمنتنا عليك يا غالي! ربنا يحميك ❤️"
+                    clean.contains("سلام") -> "وعليكم السلام ورحمة الله وبركاته يا حبيبي 🌹"
+                    else -> "وصلت رسالتك يا $senderName، ربنا يجمعنا دايمًا على خير ❤️"
+                }
+                repository.sendMessage(
+                    conversationId = convId,
+                    conversationTitle = convTitle,
+                    senderName = replier,
+                    text = replyText,
+                    isFromMe = false,
+                    messageType = "text"
+                )
+            }
+        }
+    }
+
+    private fun myDisplayName(): String {
+        val profile = (profileState.value as? UiState.Success)?.data
+        return profile?.displayName?.ifBlank { profile.username }?.ifBlank { "أنا" } ?: "أنا"
+    }
+
+    private fun myUsername(): String {
+        val profile = (profileState.value as? UiState.Success)?.data
+        return profile?.username?.trim().orEmpty()
     }
 
     fun startCall(
         memberName: String,
         memberRelation: String,
         callType: String,
-        peerUid: String = ""
+        memberUsername: String = ""
     ) {
+        if (_activeCall.value != null) return
+        val isVideo = callType == "video"
+        // Default: speaker ON for video calls, speaker OFF (earpiece + proximity lock) for voice calls
+        val defaultSpeaker = isVideo
+
+        cleanupCallResourcesOnly()
+        remoteOfferApplied = false
+        remoteAnswerApplied = false
+        processedIceIds.clear()
+
         _activeCall.value = ActiveCallSession(
-            peerUid = peerUid,
+            sessionId = "",
             memberName = memberName,
+            memberUsername = memberUsername,
             memberRelation = memberRelation,
             callType = callType,
-            direction = "outgoing",
-            isVideoEnabled = callType == "video"
+            status = "ringing",
+            isCaller = true,
+            hasRemotePeer = false,
+            isMuted = false,
+            isSpeakerOn = defaultSpeaker,
+            isVideoEnabled = isVideo,
+            isRemoteVideoEnabled = false,
+            isFrontCamera = true
         )
-        if (peerUid.isNotBlank() && peerUid != currentUserId) {
-            viewModelScope.launch {
-                repository.sendCallSignal(
-                    callerId = currentUserId,
-                    callerName = resolveMyCurrentDisplayName(),
-                    callerPhoto = resolveMyCurrentPhotoUrl(),
-                    calleeId = peerUid,
-                    calleeName = memberName,
-                    callType = callType
-                ).onSuccess { signal ->
-                    _activeCall.value = _activeCall.value?.copy(signalId = signal.id)
+
+        hardwareController.updateCallState(
+            isCallActive = true,
+            isSpeakerOn = defaultSpeaker,
+            isMuted = false
+        )
+
+        viewModelScope.launch {
+            val sessionResult = repository.createCallSession(
+                callerName = myDisplayName(),
+                callerUsername = myUsername(),
+                calleeName = memberName,
+                calleeUsername = memberUsername,
+                memberRelation = memberRelation,
+                callType = callType
+            )
+
+            sessionResult.onFailure { err ->
+                Log.w(TAG, "Failed to create Firestore call session, continuing local call", err)
+                val rtc = createWebRtcManager(sessionId = "", participants = listOf(currentUserId))
+                rtc.startSession(enableAudio = true, enableVideo = isVideo)
+                _activeCall.value = _activeCall.value?.copy(status = "connected")
+                startCallTimer()
+            }.onSuccess { session ->
+                val hasPeer = session.calleeUid.isNotBlank()
+                _activeCall.value = _activeCall.value?.copy(
+                    sessionId = session.id,
+                    hasRemotePeer = hasPeer,
+                    status = if (hasPeer) "ringing" else "connected"
+                )
+                if (!hasPeer) {
+                    startCallTimer()
                 }
+
+                val rtc = createWebRtcManager(
+                    sessionId = session.id,
+                    participants = session.participantUids
+                )
+                rtc.startSession(enableAudio = true, enableVideo = isVideo)
+
+                if (hasPeer) {
+                    rtc.createOffer { offerSdp ->
+                        viewModelScope.launch {
+                            repository.updateCallSession(
+                                session.id,
+                                mapOf("offerSdp" to offerSdp)
+                            )
+                        }
+                    }
+                }
+
+                observeActiveCallSession(session.id, isCaller = true)
+                observeSessionIceCandidates(session.id)
             }
         }
     }
 
-    fun answerIncomingCall(signal: CallSignal) {
+    fun acceptIncomingCall() {
+        val incoming = _incomingCall.value ?: return
+        _incomingCall.value = null
+        hardwareController.stopIncomingAlert()
+
+        val isVideo = incoming.callType == "video"
+        val defaultSpeaker = isVideo
+
+        cleanupCallResourcesOnly()
+        remoteOfferApplied = false
+        remoteAnswerApplied = false
+        processedIceIds.clear()
+
         _activeCall.value = ActiveCallSession(
-            signalId = signal.id,
-            peerUid = signal.callerId,
-            memberName = signal.callerName.ifBlank { "عضو العائلة" },
-            memberRelation = "مكالمة واردة",
-            callType = signal.callType,
-            direction = "incoming",
-            isVideoEnabled = signal.callType == "video"
+            sessionId = incoming.id,
+            memberName = incoming.callerName,
+            memberUsername = incoming.callerUsername,
+            memberRelation = incoming.memberRelation,
+            callType = incoming.callType,
+            status = "connected",
+            isCaller = false,
+            hasRemotePeer = true,
+            isMuted = false,
+            isSpeakerOn = defaultSpeaker,
+            isVideoEnabled = isVideo,
+            isRemoteVideoEnabled = incoming.callerVideoEnabled,
+            isFrontCamera = true
         )
+
+        hardwareController.updateCallState(
+            isCallActive = true,
+            isSpeakerOn = defaultSpeaker,
+            isMuted = false
+        )
+        startCallTimer()
+
+        val rtc = createWebRtcManager(
+            sessionId = incoming.id,
+            participants = incoming.participantUids
+        )
+        rtc.startSession(enableAudio = true, enableVideo = isVideo)
+
         viewModelScope.launch {
-            repository.updateCallSignalStatus(signal.id, "accepted")
+            repository.updateCallSession(
+                incoming.id,
+                mapOf(
+                    "status" to "connected",
+                    "calleeVideoEnabled" to isVideo
+                )
+            )
+            if (incoming.offerSdp.isNotBlank()) {
+                remoteOfferApplied = true
+                rtc.handleRemoteOfferAndCreateAnswer(incoming.offerSdp) { answerSdp ->
+                    viewModelScope.launch {
+                        repository.updateCallSession(
+                            incoming.id,
+                            mapOf("answerSdp" to answerSdp)
+                        )
+                    }
+                }
+            }
+            observeActiveCallSession(incoming.id, isCaller = false)
+            observeSessionIceCandidates(incoming.id)
         }
     }
 
-    fun declineIncomingCall(signal: CallSignal) {
+    fun rejectIncomingCall() {
+        val incoming = _incomingCall.value ?: return
+        _incomingCall.value = null
+        hardwareController.stopIncomingAlert()
         viewModelScope.launch {
-            repository.updateCallSignalStatus(signal.id, "declined")
-            repository.logCall(
-                memberName = signal.callerName.ifBlank { "عضو العائلة" },
-                memberRelation = "مكالمة فائتة",
-                callType = signal.callType,
+            repository.endCallSession(
+                sessionId = incoming.id,
+                endedByName = myDisplayName(),
+                rejected = true
+            )
+            logCallOnce(
+                sessionId = incoming.id,
+                memberName = incoming.callerName,
+                memberRelation = incoming.memberRelation,
+                callType = incoming.callType,
                 direction = "missed",
-                durationSeconds = 0L,
-                peerUid = signal.callerId
+                durationSeconds = 0L
             )
         }
     }
 
-    fun toggleCallMute() {
-        _activeCall.value = _activeCall.value?.let { it.copy(isMuted = !it.isMuted) }
-    }
-
-    fun toggleCallSpeaker() {
-        _activeCall.value = _activeCall.value?.let { it.copy(isSpeakerOn = !it.isSpeakerOn) }
-    }
-
-    fun toggleCallVideo() {
-        _activeCall.value = _activeCall.value?.let { it.copy(isVideoEnabled = !it.isVideoEnabled) }
-    }
-
-    fun endCall(durationSeconds: Long) {
-        val session = _activeCall.value ?: return
-        _activeCall.value = null
-        viewModelScope.launch {
-            if (session.signalId.isNotBlank()) {
-                repository.updateCallSignalStatus(session.signalId, "ended")
+    private fun createWebRtcManager(sessionId: String, participants: List<String>): WebRtcCallManager {
+        val manager = WebRtcCallManager(
+            context = appContext,
+            onLocalIceCandidate = { sdpMid, sdpMLineIndex, candidate ->
+                if (sessionId.isNotBlank()) {
+                    viewModelScope.launch {
+                        repository.sendIceCandidate(
+                            sessionId = sessionId,
+                            participantUids = participants,
+                            sdpMid = sdpMid,
+                            sdpMLineIndex = sdpMLineIndex,
+                            candidate = candidate
+                        )
+                    }
+                }
+            },
+            onCameraFacingChanged = { isFront ->
+                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+                val current = _activeCall.value
+                if (current != null && current.sessionId.isNotBlank()) {
+                    val field = if (current.isCaller) "callerCameraFacing" else "calleeCameraFacing"
+                    viewModelScope.launch {
+                        repository.updateCallSession(
+                            current.sessionId,
+                            mapOf(field to if (isFront) "front" else "back")
+                        )
+                    }
+                }
             }
-            repository.logCall(
-                memberName = session.memberName,
-                memberRelation = session.memberRelation,
-                callType = session.callType,
-                direction = session.direction,
-                durationSeconds = durationSeconds.coerceAtLeast(1L),
-                peerUid = session.peerUid
-            ).onSuccess {
-                _statusBanner.value = "تم تسجيل المكالمة مع ${session.memberName}"
+        )
+        _webRtcManager.value = manager
+        cameraFacingJob?.cancel()
+        cameraFacingJob = viewModelScope.launch {
+            manager.isFrontCamera.collect { isFront ->
+                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+            }
+        }
+        return manager
+    }
+
+    private fun observeActiveCallSession(sessionId: String, isCaller: Boolean) {
+        activeSessionJob?.cancel()
+        activeSessionJob = viewModelScope.launch {
+            repository.observeCallSession(sessionId, currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(TAG, "Error observing call session $sessionId", error)
+                }
+                .collect { remote ->
+                    if (remote == null) return@collect
+                    val current = _activeCall.value ?: return@collect
+                    if (current.sessionId != sessionId) return@collect
+
+                    val remoteVideo = if (isCaller) remote.calleeVideoEnabled else remote.callerVideoEnabled
+
+                    when (remote.status) {
+                        "connected" -> {
+                            val wasRinging = current.status == "ringing"
+                            _activeCall.value = current.copy(
+                                status = "connected",
+                                isRemoteVideoEnabled = remoteVideo
+                            )
+                            if (wasRinging) {
+                                startCallTimer()
+                            }
+                            val rtc = _webRtcManager.value
+                            if (isCaller && remote.answerSdp.isNotBlank() && !remoteAnswerApplied && rtc != null) {
+                                remoteAnswerApplied = true
+                                rtc.handleRemoteAnswer(remote.answerSdp)
+                            } else if (!isCaller && remote.offerSdp.isNotBlank() && !remoteOfferApplied && rtc != null) {
+                                remoteOfferApplied = true
+                                rtc.handleRemoteOfferAndCreateAnswer(remote.offerSdp) { answerSdp ->
+                                    viewModelScope.launch {
+                                        repository.updateCallSession(
+                                            sessionId,
+                                            mapOf("answerSdp" to answerSdp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        "ended", "rejected" -> {
+                            val endedByMe = remote.endedByUid == currentUserId
+                            if (current.status != "ended" && current.status != "rejected") {
+                                callTimerJob?.cancel()
+                                cleanupCallResourcesOnly()
+                                val finalSeconds = current.elapsedSeconds
+                                val endedName = remote.endedByName.ifBlank { current.memberName }
+
+                                logCallOnce(
+                                    sessionId = sessionId,
+                                    memberName = current.memberName,
+                                    memberRelation = current.memberRelation,
+                                    callType = current.callType,
+                                    direction = if (isCaller) "outgoing" else "incoming",
+                                    durationSeconds = finalSeconds
+                                )
+
+                                if (endedByMe) {
+                                    _activeCall.value = null
+                                } else {
+                                    // Keep the screen briefly in "ended" state so the other party clearly sees who hung up
+                                    _activeCall.value = current.copy(
+                                        status = remote.status,
+                                        endedByName = endedName,
+                                        endedByMe = false,
+                                        isVideoEnabled = false,
+                                        isRemoteVideoEnabled = false
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            _activeCall.value = current.copy(isRemoteVideoEnabled = remoteVideo)
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun observeSessionIceCandidates(sessionId: String) {
+        iceCandidatesJob?.cancel()
+        iceCandidatesJob = viewModelScope.launch {
+            repository.observeIceCandidates(sessionId, currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(TAG, "Error observing ICE candidates", error)
+                }
+                .collect { candidates ->
+                    val rtc = _webRtcManager.value ?: return@collect
+                    candidates.forEach { cand ->
+                        if (cand.senderUid != currentUserId && processedIceIds.add(cand.id)) {
+                            rtc.addRemoteIceCandidate(
+                                cand.sdpMid,
+                                cand.sdpMLineIndex,
+                                cand.candidate
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun startCallTimer() {
+        if (callTimerJob?.isActive == true) return
+        callTimerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val current = _activeCall.value
+                if (current == null || current.status == "ended" || current.status == "rejected") {
+                    break
+                }
+                _activeCall.value = current.copy(elapsedSeconds = current.elapsedSeconds + 1L)
             }
         }
     }
 
+    fun toggleCallMute() {
+        val current = _activeCall.value ?: return
+        if (current.status == "ended" || current.status == "rejected") return
+        val nextMuted = !current.isMuted
+        _activeCall.value = current.copy(isMuted = nextMuted)
+        _webRtcManager.value?.setAudioEnabled(!nextMuted)
+        hardwareController.updateCallState(
+            isCallActive = true,
+            isSpeakerOn = current.isSpeakerOn,
+            isMuted = nextMuted
+        )
+    }
+
+    fun toggleCallSpeaker() {
+        val current = _activeCall.value ?: return
+        if (current.status == "ended" || current.status == "rejected") return
+        val nextSpeaker = !current.isSpeakerOn
+        _activeCall.value = current.copy(isSpeakerOn = nextSpeaker)
+        hardwareController.updateCallState(
+            isCallActive = true,
+            isSpeakerOn = nextSpeaker,
+            isMuted = current.isMuted
+        )
+    }
+
+    fun toggleCallVideo() {
+        val current = _activeCall.value ?: return
+        if (current.status == "ended" || current.status == "rejected") return
+        val nextVideo = !current.isVideoEnabled
+        // Automatically turn speaker ON when enabling video so user can view video without proximity screen-off
+        val nextSpeaker = if (nextVideo) true else current.isSpeakerOn
+        val nextCallType = if (nextVideo) "video" else current.callType
+
+        _activeCall.value = current.copy(
+            isVideoEnabled = nextVideo,
+            isSpeakerOn = nextSpeaker,
+            callType = nextCallType
+        )
+
+        _webRtcManager.value?.setVideoEnabled(nextVideo)
+        hardwareController.updateCallState(
+            isCallActive = true,
+            isSpeakerOn = nextSpeaker,
+            isMuted = current.isMuted
+        )
+
+        if (current.sessionId.isNotBlank()) {
+            val videoField = if (current.isCaller) "callerVideoEnabled" else "calleeVideoEnabled"
+            val updates = mutableMapOf<String, Any>(videoField to nextVideo)
+            if (nextVideo) {
+                updates["callType"] = "video"
+            }
+            viewModelScope.launch {
+                repository.updateCallSession(current.sessionId, updates)
+            }
+        }
+    }
+
+    fun switchCamera() {
+        val current = _activeCall.value ?: return
+        if (!current.isVideoEnabled) return
+        _webRtcManager.value?.switchCamera()
+    }
+
+    fun endCall(durationSeconds: Long = _activeCall.value?.elapsedSeconds ?: 0L) {
+        val session = _activeCall.value ?: return
+        val effectiveDuration = maxOf(durationSeconds, session.elapsedSeconds)
+
+        if (session.status == "ended" || session.status == "rejected") {
+            dismissEndedCall()
+            return
+        }
+
+        callTimerJob?.cancel()
+        cleanupCallResourcesOnly()
+        _activeCall.value = null
+
+        viewModelScope.launch {
+            if (session.sessionId.isNotBlank()) {
+                repository.endCallSession(
+                    sessionId = session.sessionId,
+                    endedByName = myDisplayName(),
+                    rejected = false
+                )
+            }
+            logCallOnce(
+                sessionId = session.sessionId,
+                memberName = session.memberName,
+                memberRelation = session.memberRelation,
+                callType = session.callType,
+                direction = if (session.isCaller) "outgoing" else "incoming",
+                durationSeconds = effectiveDuration
+            )
+            _statusBanner.value = "تم إنهاء المكالمة مع ${session.memberName}"
+        }
+    }
+
+    fun dismissEndedCall() {
+        callTimerJob?.cancel()
+        cleanupCallResourcesOnly()
+        _activeCall.value = null
+    }
+
+    private fun logCallOnce(
+        sessionId: String,
+        memberName: String,
+        memberRelation: String,
+        callType: String,
+        direction: String,
+        durationSeconds: Long
+    ) {
+        val dedupKey = sessionId.ifBlank { "${memberName}_${System.currentTimeMillis()}" }
+        if (!loggedSessionIds.add(dedupKey)) return
+        viewModelScope.launch {
+            repository.logCall(
+                memberName = memberName,
+                memberRelation = memberRelation,
+                callType = callType,
+                direction = direction,
+                durationSeconds = durationSeconds.coerceAtLeast(0L)
+            )
+        }
+    }
+
+    private fun cleanupCallResourcesOnly() {
+        activeSessionJob?.cancel()
+        iceCandidatesJob?.cancel()
+        cameraFacingJob?.cancel()
+        _webRtcManager.value?.dispose()
+        _webRtcManager.value = null
+        hardwareController.releaseCallHardware()
+    }
+
     fun postUpdate(title: String, content: String, category: String) {
-        val author = resolveMyCurrentDisplayName()
+        val author = (profileState.value as? UiState.Success)?.data?.displayName?.ifBlank { "عضو العائلة" } ?: "عضو العائلة"
         viewModelScope.launch {
             repository.postFamilyUpdate(
                 authorName = author,
@@ -560,9 +839,7 @@ class FamilyViewModel(
                 content = content,
                 category = category
             ).onSuccess {
-                _statusBanner.value = "تم نشر التحديث بنجاح ❤️"
-            }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "تعذر نشر التحديث"
+                _statusBanner.value = "تم نشر التحديث للعائلة ❤️"
             }
         }
     }
@@ -573,12 +850,11 @@ class FamilyViewModel(
         }
     }
 
-    private fun logWarn(msg: String, t: Throwable) {
-        try {
-            Log.w(TAG, msg, t)
-        } catch (_: Exception) {
-            // Safe in pure unit test environments
-        }
+    override fun onCleared() {
+        super.onCleared()
+        incomingCallsJob?.cancel()
+        callTimerJob?.cancel()
+        cleanupCallResourcesOnly()
     }
 
     private companion object {

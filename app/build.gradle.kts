@@ -16,10 +16,9 @@ android {
         minSdk = 26
         targetSdk = 35
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        val computedCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 27
-        versionCode = maxOf(computedCode, 27)
-        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.0.17"
-        resValue("string", "github_repo_default", System.getenv("GITHUB_REPOSITORY") ?: "mahmoudhindam9-stack/Family")
+        versionCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 2
+        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.0.1"
+        resValue("string", "github_repo_default", System.getenv("GITHUB_REPOSITORY") ?: "")
     }
 
     signingConfigs {
@@ -58,7 +57,7 @@ android {
 }
 
 tasks.withType<Test> {
-    failFast = false
+    failFast = true
     timeout.set(Duration.ofMinutes(2))
     testLogging {
         events("passed", "failed", "skipped")
@@ -75,27 +74,24 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Real-time WebRTC voice & video calling
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
 
     // Firebase & Google Sign-In via Credential Manager
     implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
-    implementation("com.google.firebase:firebase-storage")
-    implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
-    testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("com.google.truth:truth:1.4.4")
     testImplementation("org.jetbrains.kotlin:kotlin-test:2.0.21")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
