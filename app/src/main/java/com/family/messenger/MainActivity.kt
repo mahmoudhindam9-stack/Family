@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -18,7 +17,6 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.credentials.CredentialManager
@@ -54,7 +53,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.family.messenger.auth.SignInScreen
-import com.family.messenger.auth.UsernameSetupScreen
 import com.family.messenger.auth.authStateFlow
 import com.family.messenger.auth.signOut
 import com.family.messenger.data.FamilyRepository
@@ -83,12 +81,12 @@ private val FamilyColorScheme = lightColorScheme(
     surface = Color.White
 )
 
-private enum class FamilyTab(val title: String) {
-    FRIENDS("الأصدقاء"),
-    CHATS("المحادثات"),
-    CALLS("المكالمات"),
-    UPDATES("التحديثات"),
-    SETTINGS("الإعدادات")
+private enum class FamilyTab(val title: String, val tag: String) {
+    CHATS("المحادثات", "nav_tab_chats"),
+    FRIENDS("المستخدمون", "nav_tab_users"),
+    CALLS("المكالمات", "nav_tab_calls"),
+    UPDATES("التحديثات", "nav_tab_updates"),
+    SETTINGS("الإعدادات", "nav_tab_settings")
 }
 
 class MainActivity : ComponentActivity() {
@@ -111,21 +109,16 @@ fun FamilyAppRoot() {
 
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    var pendingUsername by rememberSaveable { mutableStateOf("") }
 
     val user = currentUser
     if (user == null) {
         SignInScreen(
-            pendingUsername = pendingUsername,
-            onPendingUsernameChange = { pendingUsername = it },
             onAuthSuccess = {}
         )
     } else {
         key(user.uid) {
             AuthenticatedFamilyContainer(
-                currentUser = user,
-                initialPendingUsername = pendingUsername,
-                onClearPendingUsername = { pendingUsername = "" }
+                currentUser = user
             )
         }
     }
@@ -133,9 +126,7 @@ fun FamilyAppRoot() {
 
 @Composable
 private fun AuthenticatedFamilyContainer(
-    currentUser: FirebaseUser,
-    initialPendingUsername: String,
-    onClearPendingUsername: () -> Unit
+    currentUser: FirebaseUser
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -151,85 +142,46 @@ private fun AuthenticatedFamilyContainer(
                 FamilyViewModel(
                     repository = FamilyRepository(db),
                     currentUserId = currentUser.uid,
-                    initialPendingUsername = initialPendingUsername
+                    googleDisplayName = currentUser.displayName,
+                    googleEmail = currentUser.email,
+                    googlePhotoUrl = currentUser.photoUrl?.toString()
                 )
             }
         }
     )
 
-    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
-    val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
-    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
-
-    when (val state = profileState) {
-        is UiState.Loading -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = FamilyGreen)
-            }
+    FamilyMainScreen(
+        viewModel = viewModel,
+        googleDisplayName = currentUser.displayName,
+        googleEmail = currentUser.email,
+        googlePhotoUrl = currentUser.photoUrl?.toString(),
+        onSignOut = {
+            signOut(credentialManager, coroutineScope)
         }
-        is UiState.Error -> {
-            UsernameSetupScreen(
-                currentUser = currentUser,
-                initialUsername = initialPendingUsername,
-                isSaving = isSavingProfile,
-                errorMessage = state.message,
-                onConfirmUsername = { username, display ->
-                    viewModel.saveUsername(username, display) {
-                        onClearPendingUsername()
-                    }
-                },
-                onSignOut = {
-                    signOut(credentialManager, coroutineScope)
-                }
-            )
-        }
-        is UiState.Success -> {
-            val profile = state.data
-            if (profile == null || profile.username.isBlank()) {
-                UsernameSetupScreen(
-                    currentUser = currentUser,
-                    initialUsername = initialPendingUsername,
-                    isSaving = isSavingProfile,
-                    errorMessage = statusBanner,
-                    onConfirmUsername = { username, display ->
-                        viewModel.saveUsername(username, display) {
-                            onClearPendingUsername()
-                        }
-                    },
-                    onSignOut = {
-                        signOut(credentialManager, coroutineScope)
-                    }
-                )
-            } else {
-                FamilyMainScreen(
-                    viewModel = viewModel,
-                    googleEmail = currentUser.email,
-                    onSignOut = {
-                        signOut(credentialManager, coroutineScope)
-                    }
-                )
-            }
-        }
-    }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FamilyMainScreen(
+fun FamilyMainScreen(
     viewModel: FamilyViewModel,
+    googleDisplayName: String?,
     googleEmail: String?,
+    googlePhotoUrl: String?,
     onSignOut: () -> Unit
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(FamilyTab.FRIENDS) }
+    var selectedTab by rememberSaveable { mutableStateOf(FamilyTab.CHATS) }
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
-    val membersState by viewModel.membersState.collectAsStateWithLifecycle()
-    val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
+    val directoryState by viewModel.directoryState.collectAsStateWithLifecycle()
+    val conversationsState by viewModel.conversationsState.collectAsStateWithLifecycle()
+    val activeMessagesState by viewModel.activeMessagesState.collectAsStateWithLifecycle()
+    val selectedPeer by viewModel.selectedPeer.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val callsState by viewModel.callsState.collectAsStateWithLifecycle()
     val updatesState by viewModel.updatesState.collectAsStateWithLifecycle()
-    val selectedConversationId by viewModel.selectedConversationId.collectAsStateWithLifecycle()
-    val selectedConversationTitle by viewModel.selectedConversationTitle.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
+    val isSendingMessage by viewModel.isSendingMessage.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -241,7 +193,11 @@ private fun FamilyMainScreen(
     }
 
     val profile = (profileState as? UiState.Success)?.data
-    val members = (membersState as? UiState.Success)?.data ?: emptyList()
+    val directoryUsers = (directoryState as? UiState.Success)?.data ?: emptyList()
+    val visibleHeaderName = profile?.displayName?.takeIf { it.isNotBlank() }
+        ?: googleDisplayName?.takeIf { it.isNotBlank() }
+        ?: googleEmail?.substringBefore("@")
+        ?: ""
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -255,9 +211,9 @@ private fun FamilyMainScreen(
                                 text = "Family ❤️",
                                 fontWeight = FontWeight.Bold
                             )
-                            if (profile != null) {
+                            if (visibleHeaderName.isNotEmpty()) {
                                 Text(
-                                    text = "@${profile.username}",
+                                    text = visibleHeaderName,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -274,12 +230,17 @@ private fun FamilyMainScreen(
                     FamilyTab.entries.forEach { tab ->
                         NavigationBarItem(
                             selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
+                            onClick = {
+                                if (tab != FamilyTab.CHATS) {
+                                    viewModel.closeActiveConversation()
+                                }
+                                selectedTab = tab
+                            },
                             icon = {
                                 Icon(
                                     imageVector = when (tab) {
-                                        FamilyTab.FRIENDS -> Icons.Default.Group
                                         FamilyTab.CHATS -> Icons.AutoMirrored.Filled.Chat
+                                        FamilyTab.FRIENDS -> Icons.Default.Group
                                         FamilyTab.CALLS -> Icons.Default.Call
                                         FamilyTab.UPDATES -> Icons.Default.SystemUpdate
                                         FamilyTab.SETTINGS -> Icons.Default.Settings
@@ -287,7 +248,8 @@ private fun FamilyMainScreen(
                                     contentDescription = tab.title
                                 )
                             },
-                            label = { Text(tab.title) }
+                            label = { Text(tab.title) },
+                            modifier = Modifier.testTag(tab.tag)
                         )
                     }
                 }
@@ -299,47 +261,63 @@ private fun FamilyMainScreen(
                     .padding(innerPadding)
             ) {
                 when (selectedTab) {
-                    FamilyTab.FRIENDS -> FriendsTabContent(
-                        profile = profile,
-                        membersState = membersState,
-                        onAddMember = { username, display, rel, asPending ->
-                            viewModel.addMember(username, display, rel, asPending)
-                        },
-                        onApproveMember = { viewModel.approveMember(it) },
-                        onRemoveMember = { viewModel.removeMember(it) },
-                        onOpenChatWithMember = { member ->
-                            viewModel.selectConversation(member.username, member.displayName)
-                            selectedTab = FamilyTab.CHATS
-                        },
-                        onStartCallWithMember = { member, callType ->
-                            viewModel.startCall(member.displayName, member.relation, callType)
-                        }
-                    )
-
                     FamilyTab.CHATS -> ChatsTabContent(
-                        members = members,
-                        messagesState = messagesState,
-                        selectedConversationId = selectedConversationId,
-                        selectedConversationTitle = selectedConversationTitle,
-                        onSelectConversation = { id, title ->
-                            viewModel.selectConversation(id, title)
+                        currentUserId = viewModel.currentUserId,
+                        directoryState = directoryState,
+                        conversationsState = conversationsState,
+                        activeMessagesState = activeMessagesState,
+                        selectedPeer = selectedPeer,
+                        searchQuery = searchQuery,
+                        isSendingMessage = isSendingMessage,
+                        onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                        onSelectPeer = { peer ->
+                            viewModel.openPrivateConversation(peer)
+                        },
+                        onSelectConversation = { conv ->
+                            viewModel.openConversationFromSummary(conv)
+                        },
+                        onCloseConversation = {
+                            viewModel.closeActiveConversation()
                         },
                         onSendMessage = { text, type ->
                             viewModel.sendMessage(text, type)
                         },
-                        onStartCall = { name, rel, type ->
-                            viewModel.startCall(name, rel, type)
+                        onStartCall = { name, rel, type, peerUid ->
+                            viewModel.startCall(name, rel, type, peerUid)
                         },
-                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                        onBackToFriends = {
+                            selectedTab = FamilyTab.FRIENDS
+                        }
+                    )
+
+                    FamilyTab.FRIENDS -> FriendsTabContent(
+                        currentUserId = viewModel.currentUserId,
+                        profile = profile,
+                        directoryState = directoryState,
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                        onSelectUserForChat = { peer ->
+                            viewModel.openPrivateConversation(peer)
+                            selectedTab = FamilyTab.CHATS
+                        },
+                        onStartCallWithUser = { peer, callType ->
+                            viewModel.startCall(
+                                memberName = peer.displayName,
+                                memberRelation = "محادثة خاصة",
+                                callType = callType,
+                                peerUid = peer.uid
+                            )
+                        }
                     )
 
                     FamilyTab.CALLS -> CallsTabContent(
-                        members = members,
+                        currentUserId = viewModel.currentUserId,
+                        directoryUsers = directoryUsers,
                         callsState = callsState,
-                        onStartCall = { name, rel, type ->
-                            viewModel.startCall(name, rel, type)
+                        onStartCall = { name, rel, type, peerUid ->
+                            viewModel.startCall(name, rel, type, peerUid)
                         },
-                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                        onBackToChats = { selectedTab = FamilyTab.CHATS }
                     )
 
                     FamilyTab.UPDATES -> UpdatesTabContent(
@@ -348,15 +326,17 @@ private fun FamilyMainScreen(
                             viewModel.postUpdate(title, content, cat)
                         },
                         onLikeUpdate = { viewModel.likeUpdate(it) },
-                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                        onBackToChats = { selectedTab = FamilyTab.CHATS }
                     )
 
                     FamilyTab.SETTINGS -> SettingsTabContent(
                         profile = profile,
+                        googleDisplayName = googleDisplayName,
                         googleEmail = googleEmail,
+                        googlePhotoUrl = googlePhotoUrl,
                         isSaving = isSavingProfile,
                         onSaveProfile = { user, display, status, family, notif ->
-                            viewModel.saveUsername(
+                            viewModel.saveProfileSettings(
                                 username = user,
                                 displayName = display,
                                 statusMessage = status,
@@ -365,13 +345,12 @@ private fun FamilyMainScreen(
                             )
                         },
                         onSignOut = onSignOut,
-                        onBackToFriends = { selectedTab = FamilyTab.FRIENDS }
+                        onBackToChats = { selectedTab = FamilyTab.CHATS }
                     )
                 }
             }
         }
 
-        // Full-screen Active Call Overlay when in a voice or video call
         activeCall?.let { session ->
             ActiveCallOverlay(
                 session = session,

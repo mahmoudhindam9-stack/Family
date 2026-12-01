@@ -2,20 +2,28 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user's profile and family settings.",
+      "description": "Authenticated user's private profile, Google email, and personal settings.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
-          "description": "The UID of the authenticated user."
+          "description": "The UID of the authenticated Google user."
         },
         "username": {
           "type": "string",
-          "description": "Unique family username chosen by the user."
+          "description": "Handle derived from Google profile or user settings."
         },
         "displayName": {
           "type": "string",
-          "description": "Display name shown to family members."
+          "description": "Display name from Google account."
+        },
+        "email": {
+          "type": "string",
+          "description": "Private Google email address (never exposed in public_profiles)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Google profile picture URL."
         },
         "statusMessage": {
           "type": "string",
@@ -23,7 +31,7 @@
         },
         "familyName": {
           "type": "string",
-          "description": "Name of the closed family group."
+          "description": "Personal family label."
         },
         "notificationsEnabled": {
           "type": "boolean",
@@ -51,66 +59,159 @@
         "updatedAt"
       ]
     },
-    "FamilyMember": {
-      "title": "FamilyMember",
-      "description": "A member in the user's closed family group (up to 5 approved members).",
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Global directory entry for a registered Google user in Family. Excludes private email and settings.",
       "type": "object",
       "properties": {
-        "userId": {
+        "uid": {
           "type": "string",
-          "description": "The UID of the authenticated owner."
-        },
-        "username": {
-          "type": "string",
-          "description": "Username of the family member."
+          "description": "The Firebase Auth UID of the registered user."
         },
         "displayName": {
           "type": "string",
-          "description": "Display name of the family member."
+          "description": "Visible Google display name of the user."
         },
-        "relation": {
+        "photoUrl": {
           "type": "string",
-          "description": "Family relationship label."
+          "description": "Google profile picture URL (empty string if none)."
         },
-        "status": {
+        "statusMessage": {
           "type": "string",
-          "enum": ["approved", "pending"],
-          "description": "Approval status in the closed family group."
+          "description": "Optional public status message."
         },
-        "isOnline": {
-          "type": "boolean",
-          "description": "Online presence indicator."
-        },
-        "avatarColor": {
+        "createdAt": {
           "type": "string",
-          "description": "Hex color code for the member avatar."
+          "format": "date-time",
+          "description": "First registration server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last profile update server timestamp (FieldValue.serverTimestamp())."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last online activity server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A private one-to-one conversation between two authenticated registered users.",
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "description": "Deterministic conversation ID formed from the two sorted participant UIDs."
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Bounded array of the 2 participant Firebase UIDs."
+        },
+        "participantNames": {
+          "type": "object",
+          "description": "Map of UID to displayName for fast conversation list rendering."
+        },
+        "participantPhotos": {
+          "type": "object",
+          "description": "Map of UID to photoUrl for fast conversation list rendering."
+        },
+        "lastMessage": {
+          "type": "string",
+          "description": "Preview text of the latest message."
+        },
+        "lastSenderId": {
+          "type": "string",
+          "description": "UID of the user who sent the latest message."
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest message (FieldValue.serverTimestamp())."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Conversation creation server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Conversation last update server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "conversationId",
+        "participantIds",
+        "lastMessage",
+        "lastMessageAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "A real-time message inside a private one-to-one conversation.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "description": "Unique identifier of the message document."
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Deterministic conversation ID of the parent conversation."
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Denormalized bounded array of the 2 participant Firebase UIDs for zero-latency security evaluation."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the authenticated sender."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Google display name of the sender."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text content."
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "checkin", "heart"],
+          "description": "Type of message."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
           "description": "Creation server timestamp (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
         }
       },
       "required": [
-        "userId",
-        "username",
-        "displayName",
-        "relation",
-        "status",
-        "isOnline",
-        "avatarColor",
-        "createdAt",
-        "updatedAt"
+        "messageId",
+        "conversationId",
+        "participantIds",
+        "senderId",
+        "senderName",
+        "text",
+        "messageType",
+        "createdAt"
       ]
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "A message in a family conversation.",
+      "description": "Legacy single-user message record retained for backward compatibility and safe demo cleanup.",
       "type": "object",
       "properties": {
         "userId": {
@@ -119,7 +220,7 @@
         },
         "conversationId": {
           "type": "string",
-          "description": "Identifier of the conversation (e.g. family_group or member ID)."
+          "description": "Identifier of the conversation."
         },
         "conversationTitle": {
           "type": "string",
@@ -159,22 +260,67 @@
         "createdAt"
       ]
     },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Legacy member record retained only so owners can inspect and delete obsolete demonstration records.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "relation": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "avatarColor": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "displayName"
+      ]
+    },
     "CallRecord": {
       "title": "CallRecord",
-      "description": "A voice or video call record with a family member.",
+      "description": "A voice or video call record with a registered user.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
           "description": "The UID of the authenticated owner."
         },
+        "peerUid": {
+          "type": "string",
+          "description": "Optional UID of the other registered user."
+        },
         "memberName": {
           "type": "string",
-          "description": "Name of the family member or group called."
+          "description": "Display name of the user called."
         },
         "memberRelation": {
           "type": "string",
-          "description": "Relationship label of the family member."
+          "description": "Label or relationship of the user called."
         },
         "callType": {
           "type": "string",
@@ -208,16 +354,16 @@
     },
     "FamilyUpdate": {
       "title": "FamilyUpdate",
-      "description": "A family news post, occasion announcement, or app update item.",
+      "description": "A news post or occasion announcement shared by an authenticated user.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
-          "description": "The UID of the authenticated owner."
+          "description": "The UID of the authenticated author."
         },
         "authorName": {
           "type": "string",
-          "description": "Name of the family member who posted the update."
+          "description": "Google display name of the author."
         },
         "title": {
           "type": "string",
@@ -234,7 +380,7 @@
         },
         "likesCount": {
           "type": "integer",
-          "description": "Number of family hearts/likes."
+          "description": "Number of likes."
         },
         "createdAt": {
           "type": "string",
@@ -257,20 +403,59 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CleanupBackup": {
+      "title": "CleanupBackup",
+      "description": "Backup archive record created before deleting confirmed seeded demo records.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated owner."
+        },
+        "sourceCollection": {
+          "type": "string",
+          "description": "Original collection name from which the demo record was backed up."
+        },
+        "originalDocId": {
+          "type": "string",
+          "description": "Original document ID."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Summary of the backed-up demo record."
+        },
+        "backedUpAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Backup server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "sourceCollection",
+        "originalDocId",
+        "summary",
+        "backedUpAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "UserProfile",
-      "description": "Stores per-user profile settings and chosen username."
+      "description": "Stores private per-user account profile, email, and preferences."
     },
-    "/family_members/{memberId}": {
-      "schema": "FamilyMember",
-      "description": "Stores members of the user's closed family group."
+    "/public_profiles/{uid}": {
+      "schema": "PublicProfile",
+      "description": "Global directory of all registered Google users in the Family app (no email/PII)."
     },
-    "/messages/{messageId}": {
-      "schema": "ChatMessage",
-      "description": "Stores real-time family chat messages."
+    "/conversations/{conversationId}": {
+      "schema": "Conversation",
+      "description": "Stores private 1-to-1 conversation metadata between two registered users."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": "DirectMessage",
+      "description": "Stores real-time private messages inside a 1-to-1 conversation."
     },
     "/calls/{callId}": {
       "schema": "CallRecord",
@@ -278,7 +463,19 @@
     },
     "/updates/{updateId}": {
       "schema": "FamilyUpdate",
-      "description": "Stores family wall updates and release notes."
+      "description": "Stores user-authored updates."
+    },
+    "/family_members/{memberId}": {
+      "schema": "FamilyMember",
+      "description": "Legacy collection retained for backward-compatible cleanup of old demo data."
+    },
+    "/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Legacy collection retained for backward-compatible cleanup of old demo data."
+    },
+    "/users/{userId}/demo_cleanup_backups/{backupId}": {
+      "schema": "CleanupBackup",
+      "description": "Stores backup records of verified demonstration documents before deletion."
     }
   }
 }

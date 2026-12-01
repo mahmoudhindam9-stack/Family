@@ -62,8 +62,7 @@ jobs:
             cp .ci-keystore/debug.keystore debug.keystore
             echo "Generated persistent signing keystore in .ci-keystore/debug.keystore."
           fi
-          ls -la debug.keystore
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+          test -s debug.keystore
 
       - name: Verify Google Services configuration (app/google-services.json)
         env:
@@ -82,6 +81,7 @@ jobs:
             echo "::error::Missing app/google-services.json! Push app/google-services.json to the repository or add it as a GitHub Secret named GOOGLE_SERVICES_JSON."
             exit 1
           fi
+          grep -q '"com.family.messenger"' app/google-services.json
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -95,8 +95,11 @@ jobs:
         with:
           gradle-version: 8.11.1
 
+      - name: Compile Kotlin & Run Unit Tests
+        run: gradle :app:compileDebugKotlin :app:testDebugUnitTest --console=plain
+
       - name: Build Signed APK
-        run: gradle assembleDebug --console=plain
+        run: gradle :app:assembleDebug --console=plain
 
       - name: Prepare Release APK Assets
         run: |
@@ -124,8 +127,8 @@ jobs:
             ### إصدار جديد من تطبيق Family ❤️ (v1.0.${{ github.run_number }})
             - **رقم الإصدار (`versionName`)**: `1.0.${{ github.run_number }}`
             - **كود البناء (`versionCode`)**: `${{ env.VERSION_CODE }}`
-            - **التوقيع الرقمي**: موقّع بنفس شهادة التوقيع الموحدة (`SHA-1: 1C:4E:4E:FC:5D:B2:AC:41:5B:83:30:E3:D1:2C:AA:69:C1:C9:6D:C2`) لضمان التحديث السلس فوق النسخة المثبتة دون فقدان البيانات وبنفس ربط تسجيل الدخول بحساب Google.
-            - **طريقة التحديث**: سيقوم التطبيق بإشعارك تلقائياً بوجود هذا التحديث عند فتحه، أو يمكنك تحميل `family-latest.apk` وتثبيته مباشرةً.
+            - **التسجيل التلقائي والدليل العام**: تسجيل تلقائي بحساب Google وظهور فوري في قائمة المحادثات بدون موافقة يدوية.
+            - **محادثات خاصة فورية**: مراسلة خاصة ثنائية في الوقت الفعلي بين أي مستخدمين مسجلين.
           files: |
             family-latest.apk
             Family-v1.0.${{ github.run_number }}.apk

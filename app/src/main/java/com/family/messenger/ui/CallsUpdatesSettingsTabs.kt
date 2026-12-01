@@ -30,19 +30,16 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,8 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.family.messenger.data.CallRecord
-import com.family.messenger.data.FamilyMember
 import com.family.messenger.data.FamilyUpdate
+import com.family.messenger.data.PublicProfile
 import com.family.messenger.data.UserProfile
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
@@ -82,26 +79,27 @@ private val FamilyGreen = Color(0xFF167C63)
 
 @Composable
 fun CallsTabContent(
-    members: List<FamilyMember>,
+    currentUserId: String,
+    directoryUsers: List<PublicProfile>,
     callsState: UiState<List<CallRecord>>,
-    onStartCall: (memberName: String, memberRelation: String, callType: String) -> Unit,
-    onBackToFriends: () -> Unit
+    onStartCall: (memberName: String, memberRelation: String, callType: String, peerUid: String) -> Unit,
+    onBackToChats: () -> Unit
 ) {
-    BackHandler { onBackToFriends() }
+    BackHandler { onBackToChats() }
 
     val context = LocalContext.current
-    var pendingCallRequest by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var pendingCallRequest by remember { mutableStateOf< ActiveCallSession? >(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        pendingCallRequest?.let { (name, rel, type) ->
-            onStartCall(name, rel, type)
+        pendingCallRequest?.let { req ->
+            onStartCall(req.memberName, req.memberRelation, req.callType, req.peerUid)
             pendingCallRequest = null
         }
     }
 
-    fun triggerCallWithPermissions(name: String, relation: String, callType: String) {
+    fun triggerCallWithPermissions(name: String, relation: String, callType: String, peerUid: String = "") {
         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (callType == "video") {
             needed.add(Manifest.permission.CAMERA)
@@ -110,14 +108,21 @@ fun CallsTabContent(
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
         if (allGranted) {
-            onStartCall(name, relation, callType)
+            onStartCall(name, relation, callType, peerUid)
         } else {
-            pendingCallRequest = Triple(name, relation, callType)
+            pendingCallRequest = ActiveCallSession(
+                peerUid = peerUid,
+                memberName = name,
+                memberRelation = relation,
+                callType = callType
+            )
             permissionLauncher.launch(needed.toTypedArray())
         }
     }
 
-    val approvedMembers = remember(members) { members.filter { it.status == "approved" } }
+    val otherUsers = remember(directoryUsers, currentUserId) {
+        directoryUsers.filter { it.uid.isNotBlank() && it.uid != currentUserId }
+    }
     val calls = (callsState as? UiState.Success)?.data ?: emptyList()
 
     LazyColumn(
@@ -126,76 +131,22 @@ fun CallsTabContent(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = FamilyGreen.copy(alpha = 0.10f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "مكالمة عائلية جماعية سريعة",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = FamilyGreen
-                    )
-                    Text(
-                        text = "تواصل صوتياً أو بالفيديو مع أفراد الأسرة المعتمدين بضغطة واحدة.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                triggerCallWithPermissions("مكالمة العائلة الجماعية", "العائلة ❤️", "voice")
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = FamilyGreen),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("start_group_voice_call_button")
-                        ) {
-                            Icon(imageVector = Icons.Default.Call, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("اتصال صوتي")
-                        }
-                        Button(
-                            onClick = {
-                                triggerCallWithPermissions("مكالمة العائلة الجماعية", "العائلة ❤️", "video")
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F5A47)),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("start_group_video_call_button")
-                        ) {
-                            Icon(imageVector = Icons.Default.Videocam, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("مكالمة فيديو")
-                        }
-                    }
-                }
-            }
+            Text(
+                text = "اتصال مباشر بالمستخدمين المسجلين (${otherUsers.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
         }
 
-        if (approvedMembers.isNotEmpty()) {
+        if (otherUsers.isEmpty()) {
             item {
                 Text(
-                    text = "اتصال مباشر بأفراد الأسرة",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = "لا يوجد مستخدمون آخرون مسجلون حالياً لإجراء مكالمة.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            items(approvedMembers, key = { it.id }) { member ->
+        } else {
+            items(otherUsers, key = { it.uid }) { user ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
@@ -207,22 +158,39 @@ fun CallsTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = member.displayName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            UserAvatar(
+                                displayName = user.displayName,
+                                photoUrl = user.photoUrl,
+                                size = 48.dp,
+                                showOnlineBadge = true
                             )
-                            Text(
-                                text = "${member.relation} • جاهز للاتصال",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column {
+                                Text(
+                                    text = user.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = user.statusMessage.ifBlank { "مسجل وجاهز للاتصال" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IconButton(
                                 onClick = {
-                                    triggerCallWithPermissions(member.displayName, member.relation, "voice")
+                                    triggerCallWithPermissions(
+                                        user.displayName,
+                                        "مكالمة مباشرة",
+                                        "voice",
+                                        user.uid
+                                    )
                                 },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -231,13 +199,18 @@ fun CallsTabContent(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Call,
-                                    contentDescription = "اتصال صوتي مع ${member.displayName}",
+                                    contentDescription = "اتصال صوتي مع ${user.displayName}",
                                     tint = FamilyGreen
                                 )
                             }
                             IconButton(
                                 onClick = {
-                                    triggerCallWithPermissions(member.displayName, member.relation, "video")
+                                    triggerCallWithPermissions(
+                                        user.displayName,
+                                        "مكالمة مباشرة",
+                                        "video",
+                                        user.uid
+                                    )
                                 },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -246,7 +219,7 @@ fun CallsTabContent(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Videocam,
-                                    contentDescription = "مكالمة فيديو مع ${member.displayName}",
+                                    contentDescription = "مكالمة فيديو مع ${user.displayName}",
                                     tint = FamilyGreen
                                 )
                             }
@@ -267,7 +240,7 @@ fun CallsTabContent(
         if (calls.isEmpty()) {
             item {
                 Text(
-                    text = "لا توجد مكالمات مسجلة بعد. ابدأ أول مكالمة عائلية الآن!",
+                    text = "لا توجد مكالمات مسجلة بعد.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -296,7 +269,7 @@ fun CallsTabContent(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${call.memberName} (${call.memberRelation})",
+                                text = call.memberName,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -308,7 +281,12 @@ fun CallsTabContent(
                         }
                         IconButton(
                             onClick = {
-                                triggerCallWithPermissions(call.memberName, call.memberRelation, call.callType)
+                                triggerCallWithPermissions(
+                                    call.memberName,
+                                    call.memberRelation,
+                                    call.callType,
+                                    call.peerUid
+                                )
                             },
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -375,7 +353,7 @@ fun ActiveCallOverlay(
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
-                        text = if (session.callType == "video") "مكالمة فيديو عائلية مشفرة" else "مكالمة صوتية عائلية مشفرة",
+                        text = if (session.callType == "video") "مكالمة فيديو مشفرة" else "مكالمة صوتية مشفرة",
                         color = Color.White,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -487,9 +465,9 @@ fun UpdatesTabContent(
     updatesState: UiState<List<FamilyUpdate>>,
     onPostUpdate: (title: String, content: String, category: String) -> Unit,
     onLikeUpdate: (FamilyUpdate) -> Unit,
-    onBackToFriends: () -> Unit
+    onBackToChats: () -> Unit
 ) {
-    BackHandler { onBackToFriends() }
+    BackHandler { onBackToChats() }
 
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
@@ -518,7 +496,7 @@ fun UpdatesTabContent(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "نشر خبر أو مناسبة عائلية جديدة",
+                        text = "نشر خبر أو مناسبة جديدة",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -567,7 +545,7 @@ fun UpdatesTabContent(
                             .height(48.dp)
                             .testTag("post_update_button")
                     ) {
-                        Text("نشر في حائط العائلة")
+                        Text("نشر التحديث")
                     }
                 }
             }
@@ -575,77 +553,86 @@ fun UpdatesTabContent(
 
         item {
             Text(
-                text = "تحديثات وأخبار العائلة (${updates.size})",
+                text = "المنشورات والتحديثات (${updates.size})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
         }
 
-        items(updates, key = { it.id }) { upd ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (updates.isEmpty()) {
+            item {
+                Text(
+                    text = "لا توجد منشورات بعد.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            items(updates, key = { it.id }) { upd ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = upd.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Surface(
-                            color = FamilyGreen.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(50)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = when (upd.category) {
-                                    "occasion" -> "مناسبة 🎉"
-                                    "release" -> "تحديث النظام"
-                                    else -> "خبر عائلي"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FamilyGreen,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                text = upd.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
+                            Surface(
+                                color = FamilyGreen.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = when (upd.category) {
+                                        "occasion" -> "مناسبة 🎉"
+                                        "release" -> "تحديث النظام"
+                                        else -> "خبر عائلي"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FamilyGreen,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
-                    }
-                    Text(
-                        text = upd.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Text(
-                            text = "بواسطة: ${upd.authorName}",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = upd.content,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        OutlinedButton(
-                            onClick = { onLikeUpdate(upd) },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = "إعجاب",
-                                tint = Color(0xFFD81B60),
-                                modifier = Modifier.size(18.dp)
+                            Text(
+                                text = "بواسطة: ${upd.authorName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("${upd.likesCount}")
+                            OutlinedButton(
+                                onClick = { onLikeUpdate(upd) },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = "إعجاب",
+                                    tint = Color(0xFFD81B60),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("${upd.likesCount}")
+                            }
                         }
                     }
                 }
@@ -657,18 +644,30 @@ fun UpdatesTabContent(
 @Composable
 fun SettingsTabContent(
     profile: UserProfile?,
+    googleDisplayName: String?,
     googleEmail: String?,
+    googlePhotoUrl: String?,
     isSaving: Boolean,
     onSaveProfile: (username: String, displayName: String, statusMessage: String, familyName: String, notificationsEnabled: Boolean) -> Unit,
     onSignOut: () -> Unit,
-    onBackToFriends: () -> Unit
+    onBackToChats: () -> Unit
 ) {
-    BackHandler { onBackToFriends() }
+    BackHandler { onBackToChats() }
 
-    var username by remember(profile?.username) { mutableStateOf(profile?.username ?: "") }
-    var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName ?: "") }
-    var statusMessage by remember(profile?.statusMessage) { mutableStateOf(profile?.statusMessage ?: "متاح للعائلة ❤️") }
-    var familyName by remember(profile?.familyName) { mutableStateOf(profile?.familyName ?: "عائلتي ❤️") }
+    val resolvedDisplayName = profile?.displayName?.ifBlank { googleDisplayName.orEmpty() }
+        ?: googleDisplayName
+        ?: ""
+    val resolvedUsername = profile?.username?.ifBlank {
+        googleEmail?.substringBefore("@") ?: resolvedDisplayName.replace(" ", "_").lowercase()
+    } ?: ""
+
+    var displayName by remember(resolvedDisplayName) { mutableStateOf(resolvedDisplayName) }
+    var statusMessage by remember(profile?.statusMessage) {
+        mutableStateOf(profile?.statusMessage ?: "متاح للعائلة ❤️")
+    }
+    var familyName by remember(profile?.familyName) {
+        mutableStateOf(profile?.familyName ?: "Family ❤️")
+    }
     var notificationsEnabled by remember(profile?.notificationsEnabled) {
         mutableStateOf(profile?.notificationsEnabled ?: true)
     }
@@ -692,47 +691,51 @@ fun SettingsTabContent(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Security,
-                        contentDescription = null,
-                        tint = FamilyGreen
+                    UserAvatar(
+                        displayName = displayName.ifBlank { "حسابي" },
+                        photoUrl = profile?.photoUrl?.ifBlank { googlePhotoUrl.orEmpty() }.orEmpty(),
+                        size = 56.dp,
+                        showOnlineBadge = true
                     )
-                    Text(
-                        text = "حساب Google المرتبط والملف الشخصي",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = null,
+                                tint = FamilyGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "حساب Google المسجل تلقائياً",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (!googleEmail.isNullOrBlank()) {
+                            Text(
+                                text = "البريد الخاص (لا يظهر للآخرين): $googleEmail",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FamilyGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
-
-                if (!googleEmail.isNullOrBlank()) {
-                    Text(
-                        text = "البريد المرتبط: $googleEmail",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FamilyGreen,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("اسم المستخدم (Username)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_username_input")
-                )
 
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
-                    label = { Text("الاسم الظاهر للعائلة") },
+                    label = { Text("الاسم الظاهر للمستخدمين (من حساب Google)") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_display_name_input")
                 )
 
                 OutlinedTextField(
@@ -741,16 +744,9 @@ fun SettingsTabContent(
                     label = { Text("الحالة الشخصية") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = familyName,
-                    onValueChange = { familyName = it },
-                    label = { Text("اسم مجموعة الأسرة") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_status_input")
                 )
 
                 Row(
@@ -759,7 +755,7 @@ fun SettingsTabContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "تفعيل إشعارات الرسائل والمكالمات العائلية",
+                        text = "تفعيل إشعارات الرسائل والمكالمات",
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Switch(
@@ -770,9 +766,15 @@ fun SettingsTabContent(
 
                 Button(
                     onClick = {
-                        onSaveProfile(username, displayName, statusMessage, familyName, notificationsEnabled)
+                        onSaveProfile(
+                            resolvedUsername.ifBlank { displayName.trim().replace(" ", "_").lowercase() },
+                            displayName.trim(),
+                            statusMessage.trim(),
+                            familyName.trim(),
+                            notificationsEnabled
+                        )
                     },
-                    enabled = username.trim().length >= 2 && !isSaving,
+                    enabled = displayName.trim().isNotEmpty() && !isSaving,
                     colors = ButtonDefaults.buttonColors(containerColor = FamilyGreen),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

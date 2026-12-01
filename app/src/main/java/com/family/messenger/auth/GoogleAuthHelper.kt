@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,11 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -33,8 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -100,7 +94,7 @@ fun attemptAutoSignIn(
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         onUnauthenticated()
         return
     }
@@ -125,7 +119,7 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             onUnauthenticated()
         }
     }
@@ -141,7 +135,7 @@ fun onGoogleSignInClicked(
 ) {
     val clientId = try {
         context.getString(R.string.default_web_client_id)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         onAuthError("إعدادات Google Sign-In غير مكتملة (default_web_client_id)")
         return
     }
@@ -193,8 +187,6 @@ fun signOut(
 
 @Composable
 fun SignInScreen(
-    pendingUsername: String,
-    onPendingUsernameChange: (String) -> Unit,
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -242,7 +234,7 @@ fun SignInScreen(
                     .fillMaxWidth()
                     .padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -267,31 +259,10 @@ fun SignInScreen(
                 )
 
                 Text(
-                    text = "مساحة خاصة وآمنة تجمع أفراد الأسرة.\nسجّل دخولك بضغطة واحدة بحساب جوجل الموجود على تليفونك واكتب اسم المستخدم للدخول فوراً.",
+                    text = "تطبيق المحادثات الخاصة والفورية.\nسجّل دخولك بضغطة واحدة بحساب Google الخاص بك ليتم تسجيل حسابك تلقائياً والبدء في المحادثة فوراً بدون أي خطوات إضافية.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
-                )
-
-                OutlinedTextField(
-                    value = pendingUsername,
-                    onValueChange = {
-                        onPendingUsernameChange(it)
-                        errorMessage = null
-                    },
-                    label = { Text("اسم المستخدم (اختياري الآن أو بعد اختيار الحساب)") },
-                    placeholder = { Text("مثال: mahmoud") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = null
-                        )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("login_username_input")
                 )
 
                 if (errorMessage != null) {
@@ -361,178 +332,6 @@ fun SignInScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun UsernameSetupScreen(
-    currentUser: FirebaseUser,
-    initialUsername: String,
-    isSaving: Boolean,
-    errorMessage: String?,
-    onConfirmUsername: (username: String, displayName: String) -> Unit,
-    onSignOut: () -> Unit
-) {
-    val defaultSuggestion = remember(currentUser, initialUsername) {
-        initialUsername.ifBlank {
-            currentUser.displayName?.trim()?.replace(" ", "_")?.lowercase()
-                ?: currentUser.email?.substringBefore("@")
-                ?: ""
-        }
-    }
-    var username by remember(defaultSuggestion) { mutableStateOf(defaultSuggestion) }
-    var displayName by remember(currentUser) {
-        mutableStateOf(currentUser.displayName ?: "")
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF167C63).copy(alpha = 0.15f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
-            .padding(20.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp)
-                .verticalScroll(rememberScrollState()),
-            shape = RoundedCornerShape(28.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(26.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Surface(
-                    color = Color(0xFF167C63).copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = Color(0xFF167C63),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = currentUser.email ?: currentUser.displayName ?: "تم ربط حساب Google",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF167C63),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Text(
-                    text = "خطوة واحدة للدخول!",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    text = "اكتب اسم المستخدم (Username) الخاص بك ليظهر لأفراد العائلة ثم اضغط دخول.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text(stringResource(R.string.enter_username_label)) },
-                    placeholder = { Text("مثال: mahmoud") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Default.Person, contentDescription = null)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("setup_username_input")
-                )
-
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    label = { Text("الاسم الظاهر للعائلة (اختياري)") },
-                    placeholder = { Text("مثال: محمود") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("setup_display_name_input")
-                )
-
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        val finalUser = username.trim()
-                        val finalDisplay = displayName.trim().ifBlank { finalUser }
-                        onConfirmUsername(finalUser, finalDisplay)
-                    },
-                    enabled = username.trim().length >= 2 && !isSaving,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF167C63),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("confirm_username_button")
-                ) {
-                    if (isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.Login, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.enter_family_button),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onSignOut,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("switch_account_button")
-                ) {
-                    Text("تغيير حساب Google")
                 }
             }
         }
