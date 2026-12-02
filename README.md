@@ -1,20 +1,13 @@
-# Family ❤️
+# Family ❤️ — Android Messaging & HD Calling App
 
-Private family messenger for one closed group of up to five approved members.
+Application ID: `com.family.messenger`  
+Repository: `https://github.com/mahmoudhindam9-stack/Family`
 
-## Project status
-
-Initial Android project scaffold. Messaging, media delivery, voice/video calling, account approval, and production update delivery are planned milestones and are not yet production-ready.
-
-## Android
-- Application ID: `com.family.messenger`
-- Version: `1.0.0` (versionCode 1)
-- Kotlin + Jetpack Compose
-
-## Build
-Open in Android Studio with JDK 17 and Android SDK 35, then build the `app` configuration.
-
-## Releases and updates
-Signed APKs will be distributed through GitHub Releases. Standard Android sideload updates require user confirmation and the same signing certificate as the installed app.
-
-Never commit signing keys, passwords, or backend service-role secrets. Enforce the five-member family limit server-side.
+## Key Features
+- **Automatic Google Sign-In Registration**: One-tap Google authentication via Jetpack Credential Manager automatically registers every user into `/users/{uid}` and `/public_profiles/{uid}` with offline-resilient startup and zero manual approval barriers.
+- **Global User Directory & Real-Time 1-to-1 Private Messaging**: Every signed-in user appears immediately in Chats. Private conversations use deterministic `/conversations/{uidA}__{uidB}/messages/{messageId}` threads with zero demo/fake data.
+- **Chat Media & Voice Notes**: Supports zero-permission Android Photo Picker images/videos, direct camera photo/video capture via `FileProvider`, file attachments, and `.m4a` voice-note recording/playback backed by Firebase Storage.
+- **Profile Personalization & Data Protection**: Upload, change, or remove profile photos; customize message notification sounds and call ringtones; and create manual full cloud backups (`/user_backups`) without ever auto-deleting user content.
+- **Live HD WebRTC Voice & Video Calls**: Full two-way WebRTC audio/video calling via `/call_sessions/{sessionId}` and ICE signaling, front/back camera switching, earpiece proximity screen-off sensor, and immediate two-way call termination sync.
+- **Background Real-Time Notifications**: Persistent real-time listener service + FCM integration for instant status-bar, lock-screen, and heads-up notifications for incoming messages and calls.
+- **In-App GitHub Releases Auto-Updater**: Checks public GitHub Releases (`mahmoudhindam9-stack/Family`), downloads `family-latest.apk`, verifies SHA-256 and package signing certificate against the installed app, and launches seamless in-place upgrades.

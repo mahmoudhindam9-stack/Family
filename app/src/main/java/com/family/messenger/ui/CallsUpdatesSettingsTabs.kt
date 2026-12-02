@@ -1,8 +1,12 @@
 package com.family.messenger.ui
 
-import androidx.activity.compose.BackHandler
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,31 +19,41 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallMade
+import androidx.compose.material.icons.filled.CallMissed
+import androidx.compose.material.icons.filled.CallReceived
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RingVolume
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,161 +63,117 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.family.messenger.data.CallRecord
-import com.family.messenger.data.FamilyMember
 import com.family.messenger.data.FamilyUpdate
+import com.family.messenger.data.FirestoreUiState
+import com.family.messenger.data.PublicProfile
 import com.family.messenger.data.UserProfile
-import com.google.firebase.Timestamp
+import com.family.messenger.notifications.FamilyNotificationManager
+import com.family.messenger.update.GitHubReleaseUpdateCard
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-private val FamilyGreen = Color(0xFF167C63)
+private val PrimaryTeal = Color(0xFF167C63)
+private val SoftBg = Color(0xFFF3F8F6)
 
 @Composable
 fun CallsTabContent(
-    members: List<FamilyMember>,
-    callsState: UiState<List<CallRecord>>,
-    onStartCall: (memberName: String, memberRelation: String, callType: String, memberUsername: String) -> Unit,
-    onBackToFriends: () -> Unit
+    directoryState: FirestoreUiState<List<PublicProfile>>,
+    callsState: FirestoreUiState<List<CallRecord>>,
+    onStartVoiceCall: (peerUid: String, name: String) -> Unit,
+    onStartVideoCall: (peerUid: String, name: String) -> Unit
 ) {
-    BackHandler { onBackToFriends() }
-
-    val approvedMembers = remember(members) { members.filter { it.status == "approved" } }
-    val calls = (callsState as? UiState.Success)?.data ?: emptyList()
+    val users = (directoryState as? FirestoreUiState.Success)?.data.orEmpty()
+    val calls = (callsState as? FirestoreUiState.Success)?.data.orEmpty()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SoftBg),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = FamilyGreen.copy(alpha = 0.10f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "مكالمة عائلية جماعية سريعة",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = FamilyGreen
-                    )
-                    Text(
-                        text = "تواصل صوتياً أو بالفيديو مع أفراد الأسرة المعتمدين بضغطة واحدة.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                onStartCall("مكالمة العائلة الجماعية", "العائلة ❤️", "voice", "")
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = FamilyGreen),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("start_group_voice_call_button")
-                        ) {
-                            Icon(imageVector = Icons.Default.Call, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("اتصال صوتي")
-                        }
-                        Button(
-                            onClick = {
-                                onStartCall("مكالمة العائلة الجماعية", "العائلة ❤️", "video", "")
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F5A47)),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("start_group_video_call_button")
-                        ) {
-                            Icon(imageVector = Icons.Default.Videocam, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("مكالمة فيديو")
-                        }
-                    }
-                }
-            }
+            Text(
+                text = "اتصال مباشر بالأهل والأصدقاء",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
         }
 
-        if (approvedMembers.isNotEmpty()) {
+        if (users.isEmpty()) {
             item {
-                Text(
-                    text = "اتصال مباشر بأفراد الأسرة",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            items(approvedMembers, key = { it.id }) { member ->
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "سيظهر هنا جميع المستخدمين المسجلين لإجراء مكالمات صوتية وفيديو مباشرة بجودة عالية HD.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(users, key = { "call_peer_${it.uid}" }) { user ->
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        UserAvatar(name = user.displayName, photoUrl = user.photoUrl, size = 48.dp)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = member.displayName,
-                                style = MaterialTheme.typography.titleMedium,
+                                text = user.displayName,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${member.relation} • جاهز للاتصال",
+                                text = user.statusMessage,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            IconButton(
-                                onClick = {
-                                    onStartCall(member.displayName, member.relation, "voice", member.username)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(FamilyGreen.copy(alpha = 0.12f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Call,
-                                    contentDescription = "اتصال صوتي مع ${member.displayName}",
-                                    tint = FamilyGreen
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    onStartCall(member.displayName, member.relation, "video", member.username)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(FamilyGreen.copy(alpha = 0.12f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Videocam,
-                                    contentDescription = "مكالمة فيديو مع ${member.displayName}",
-                                    tint = FamilyGreen
-                                )
-                            }
+                        IconButton(
+                            onClick = { onStartVoiceCall(user.uid, user.displayName) },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(PrimaryTeal.copy(alpha = 0.14f))
+                                .testTag("call_voice_${user.uid}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Call,
+                                contentDescription = "مكالمة صوتية",
+                                tint = PrimaryTeal
+                            )
+                        }
+                        IconButton(
+                            onClick = { onStartVideoCall(user.uid, user.displayName) },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(PrimaryTeal.copy(alpha = 0.14f))
+                                .testTag("call_video_${user.uid}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Videocam,
+                                contentDescription = "مكالمة فيديو",
+                                tint = PrimaryTeal
+                            )
                         }
                     }
                 }
@@ -211,8 +181,9 @@ fun CallsTabContent(
         }
 
         item {
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "سجل المكالمات الأخيرة (${calls.size})",
+                text = "سجل المكالمات",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -221,60 +192,76 @@ fun CallsTabContent(
         if (calls.isEmpty()) {
             item {
                 Text(
-                    text = "لا توجد مكالمات مسجلة بعد. ابدأ أول مكالمة عائلية الآن!",
+                    text = "لا توجد مكالمات مسجلة حتى الآن.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            items(calls, key = { it.id }) { call ->
-                val timeStr = remember(call.createdAt) {
-                    val ts = call.createdAt ?: Timestamp.now()
-                    SimpleDateFormat("dd/MM hh:mm a", Locale.getDefault()).format(ts.toDate())
+            items(calls, key = { it.id }) { record ->
+                val directionIcon = when (record.direction) {
+                    "incoming" -> Icons.Default.CallReceived
+                    "missed" -> Icons.Default.CallMissed
+                    else -> Icons.Default.CallMade
                 }
+                val directionColor = if (record.direction == "missed") Color(0xFFE53935) else PrimaryTeal
+                val mins = record.durationSeconds / 60
+                val secs = record.durationSeconds % 60
+                val durationLabel = "%02d:%02d".format(mins, secs)
+
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = if (call.callType == "video") Icons.Default.Videocam else Icons.AutoMirrored.Filled.CallMade,
-                            contentDescription = null,
-                            tint = FamilyGreen,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(directionColor.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = directionIcon,
+                                contentDescription = null,
+                                tint = directionColor
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${call.memberName} (${call.memberRelation})",
-                                style = MaterialTheme.typography.bodyLarge,
+                                text = record.memberName,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${if (call.callType == "video") "مكالمة فيديو" else "مكالمة صوتية"} • المدة: ${call.durationSeconds} ثانية • $timeStr",
+                                text = "${if (record.callType == "video") "فيديو" else "صوتية"} • المدة: $durationLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                val matchedUsername = approvedMembers
-                                    .firstOrNull { it.displayName == call.memberName }
-                                    ?.username
-                                    .orEmpty()
-                                onStartCall(call.memberName, call.memberRelation, call.callType, matchedUsername)
-                            },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Call,
-                                contentDescription = "إعادة الاتصال",
-                                tint = FamilyGreen
-                            )
+                        if (record.peerUid.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    if (record.callType == "video") {
+                                        onStartVideoCall(record.peerUid, record.memberName)
+                                    } else {
+                                        onStartVoiceCall(record.peerUid, record.memberName)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (record.callType == "video") Icons.Default.Videocam else Icons.Default.Call,
+                                    contentDescription = "إعادة الاتصال",
+                                    tint = PrimaryTeal
+                                )
+                            }
                         }
                     }
                 }
@@ -285,321 +272,527 @@ fun CallsTabContent(
 
 @Composable
 fun UpdatesTabContent(
-    updatesState: UiState<List<FamilyUpdate>>,
+    updatesState: FirestoreUiState<List<FamilyUpdate>>,
     onPostUpdate: (title: String, content: String, category: String) -> Unit,
-    onLikeUpdate: (FamilyUpdate) -> Unit,
-    onBackToFriends: () -> Unit
+    onLikeUpdate: (FamilyUpdate) -> Unit
 ) {
-    BackHandler { onBackToFriends() }
-
-    var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("family_news") }
-
-    val updates = (updatesState as? UiState.Success)?.data ?: emptyList()
+    var showNewUpdateDialog by remember { mutableStateOf(false) }
+    val updates = (updatesState as? FirestoreUiState.Success)?.data.orEmpty()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SoftBg),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            com.family.messenger.update.GitHubReleaseUpdateCard()
+            GitHubReleaseUpdateCard()
         }
 
         item {
-            Card(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Text(
+                    text = "أخبار ومناسبات العائلة",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = { showNewUpdateDialog = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryTeal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("new_family_update_button")
                 ) {
-                    Text(
-                        text = "نشر خبر أو مناسبة عائلية جديدة",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = category == "family_news",
-                            onClick = { category = "family_news" },
-                            label = { Text("خبر عائلي") }
-                        )
-                        FilterChip(
-                            selected = category == "occasion",
-                            onClick = { category = "occasion" },
-                            label = { Text("مناسبة سعيدة 🎉") }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text("عنوان الخبر أو المناسبة") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("update_title_input")
-                    )
-                    OutlinedTextField(
-                        value = content,
-                        onValueChange = { content = it },
-                        label = { Text("التفاصيل...") },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("update_content_input")
-                    )
-                    Button(
-                        onClick = {
-                            onPostUpdate(title, content, category)
-                            title = ""
-                            content = ""
-                        },
-                        enabled = title.trim().isNotEmpty() && content.trim().isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = FamilyGreen),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("post_update_button")
-                    ) {
-                        Text("نشر في حائط العائلة")
-                    }
+                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("نشر خبر")
                 }
             }
         }
 
-        item {
-            Text(
-                text = "تحديثات وأخبار العائلة (${updates.size})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        items(updates, key = { it.id }) { upd ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (updates.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "شارك أخبار العائلة ومناسباتها السعيدة هنا ليراها الجميع فورياً.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        } else {
+            items(updates, key = { it.id }) { upd ->
+                val dateLabel = upd.createdAt?.toDate()?.let {
+                    SimpleDateFormat("dd MMM • hh:mm a", Locale("ar")).format(it)
+                }.orEmpty()
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = upd.authorName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PrimaryTeal,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = dateLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Text(
                             text = upd.title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Surface(
-                            color = FamilyGreen.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = when (upd.category) {
-                                    "occasion" -> "مناسبة 🎉"
-                                    "release" -> "تحديث النظام"
-                                    else -> "خبر عائلي"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FamilyGreen,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = upd.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Text(
-                            text = "بواسطة: ${upd.authorName}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = upd.content,
+                            style = MaterialTheme.typography.bodyMedium
                         )
-                        OutlinedButton(
-                            onClick = { onLikeUpdate(upd) },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = "إعجاب",
-                                tint = Color(0xFFD81B60),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("${upd.likesCount}")
+                            TextButton(onClick = { onLikeUpdate(upd) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = "إعجاب",
+                                    tint = Color(0xFFE53935),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("${upd.likesCount}")
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showNewUpdateDialog) {
+        var title by remember { mutableStateOf("") }
+        var content by remember { mutableStateOf("") }
+        var category by remember { mutableStateOf("family_news") }
+
+        AlertDialog(
+            onDismissRequest = { showNewUpdateDialog = false },
+            title = { Text("نشر خبر عائلي جديد", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("العنوان") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { content = it },
+                        label = { Text("التفاصيل") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = category == "family_news",
+                            onClick = { category = "family_news" },
+                            label = { Text("أخبار") }
+                        )
+                        FilterChip(
+                            selected = category == "occasion",
+                            onClick = { category = "occasion" },
+                            label = { Text("مناسبة") }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = title.isNotBlank() && content.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryTeal),
+                    onClick = {
+                        onPostUpdate(title, content, category)
+                        showNewUpdateDialog = false
+                    }
+                ) {
+                    Text("نشر")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewUpdateDialog = false }) {
+                    Text("إلغاء")
+                }
+            }
+        )
     }
 }
 
 @Composable
 fun SettingsTabContent(
-    profile: UserProfile?,
-    googleEmail: String?,
+    profile: UserProfile,
     isSaving: Boolean,
-    onSaveProfile: (username: String, displayName: String, statusMessage: String, familyName: String, notificationsEnabled: Boolean) -> Unit,
-    onSignOut: () -> Unit,
-    onBackToFriends: () -> Unit
+    isBackingUp: Boolean,
+    onSaveSettings: (
+        displayName: String,
+        statusMessage: String,
+        familyName: String,
+        notificationsEnabled: Boolean,
+        notificationSoundUri: String,
+        callRingtoneUri: String
+    ) -> Unit,
+    onUploadProfilePhoto: (Uri) -> Unit,
+    onRemoveProfilePhoto: () -> Unit,
+    onCreateBackup: () -> Unit,
+    onSignOut: () -> Unit
 ) {
-    BackHandler { onBackToFriends() }
-
-    var username by remember(profile?.username) { mutableStateOf(profile?.username ?: "") }
-    var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName ?: "") }
-    var statusMessage by remember(profile?.statusMessage) { mutableStateOf(profile?.statusMessage ?: "متاح للعائلة ❤️") }
-    var familyName by remember(profile?.familyName) { mutableStateOf(profile?.familyName ?: "عائلتي ❤️") }
-    var notificationsEnabled by remember(profile?.notificationsEnabled) {
-        mutableStateOf(profile?.notificationsEnabled ?: true)
+    val context = LocalContext.current
+    var displayName by remember(profile.displayName) { mutableStateOf(profile.displayName) }
+    var statusMessage by remember(profile.statusMessage) { mutableStateOf(profile.statusMessage) }
+    var familyName by remember(profile.familyName) { mutableStateOf(profile.familyName) }
+    var notificationsEnabled by remember(profile.notificationsEnabled) {
+        mutableStateOf(profile.notificationsEnabled)
+    }
+    var selectedNotificationSound by remember(profile.notificationSoundUri) {
+        mutableStateOf(
+            profile.notificationSoundUri.ifBlank {
+                FamilyNotificationManager.getSelectedNotificationSoundKey(context)
+            }
+        )
+    }
+    var selectedCallRingtone by remember(profile.callRingtoneUri) {
+        mutableStateOf(
+            profile.callRingtoneUri.ifBlank {
+                FamilyNotificationManager.getSelectedCallRingtoneKey(context)
+            }
+        )
     }
 
-    Column(
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadProfilePhoto(uri)
+        }
+    }
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .background(SoftBg),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Profile Photo Card
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Security,
-                        contentDescription = null,
-                        tint = FamilyGreen
+                    UserAvatar(
+                        name = profile.displayName,
+                        photoUrl = profile.photoUrl,
+                        size = 92.dp
                     )
                     Text(
-                        text = "حساب Google المرتبط والملف الشخصي",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = profile.displayName,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                }
-
-                if (!googleEmail.isNullOrBlank()) {
-                    Text(
-                        text = "البريد المرتبط: $googleEmail",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FamilyGreen,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("اسم المستخدم (Username)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_username_input")
-                )
-
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    label = { Text("الاسم الظاهر للعائلة") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = statusMessage,
-                    onValueChange = { statusMessage = it },
-                    label = { Text("الحالة الشخصية") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = familyName,
-                    onValueChange = { familyName = it },
-                    label = { Text("اسم مجموعة الأسرة") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "تفعيل إشعارات الرسائل والمكالمات العائلية",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Switch(
-                        checked = notificationsEnabled,
-                        onCheckedChange = { notificationsEnabled = it }
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        onSaveProfile(username, displayName, statusMessage, familyName, notificationsEnabled)
-                    },
-                    enabled = username.trim().length >= 2 && !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = FamilyGreen),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("save_settings_button")
-                ) {
-                    Icon(imageVector = Icons.Default.Save, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("حفظ التعديلات")
+                    if (profile.email.isNotBlank()) {
+                        Text(
+                            text = profile.email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isSaving,
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryTeal),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("change_profile_photo_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تغيير الصورة")
+                        }
+                        if (profile.photoUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = onRemoveProfilePhoto,
+                                enabled = !isSaving,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("remove_profile_photo_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("حذف")
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        OutlinedButton(
-            onClick = onSignOut,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("sign_out_button")
-        ) {
-            Icon(imageVector = Icons.AutoMirrored.Filled.Logout, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("تسجيل الخروج من الحساب", fontWeight = FontWeight.Bold)
+        // Profile Details & Notification Sounds
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "بيانات الحساب والتنبيهات",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it },
+                        label = { Text("الاسم الظاهر للجميع") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = statusMessage,
+                        onValueChange = { statusMessage = it },
+                        label = { Text("الحالة") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = familyName,
+                        onValueChange = { familyName = it },
+                        label = { Text("اسم العائلة") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.NotificationsActive, contentDescription = null, tint = PrimaryTeal)
+                            Text("تفعيل إشعارات الرسائل والمكالمات")
+                        }
+                        Switch(
+                            checked = notificationsEnabled,
+                            onCheckedChange = { notificationsEnabled = it }
+                        )
+                    }
+
+                    Text(
+                        text = "نغمة إشعارات الرسائل",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FamilyNotificationManager.notificationSoundPresets.forEach { preset ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(
+                                    selected = selectedNotificationSound == preset.key,
+                                    onClick = { selectedNotificationSound = preset.key }
+                                )
+                                Text(preset.titleArabic, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            IconButton(
+                                onClick = {
+                                    FamilyNotificationManager.previewSound(context, preset.key, isCall = false)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "معاينة النغمة",
+                                    tint = PrimaryTeal
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "نغمة رنين المكالمات الواردة",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FamilyNotificationManager.callRingtonePresets.forEach { preset ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(
+                                    selected = selectedCallRingtone == preset.key,
+                                    onClick = { selectedCallRingtone = preset.key }
+                                )
+                                Text(preset.titleArabic, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            IconButton(
+                                onClick = {
+                                    FamilyNotificationManager.previewSound(context, preset.key, isCall = true)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RingVolume,
+                                    contentDescription = "معاينة الرنين",
+                                    tint = PrimaryTeal
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            onSaveSettings(
+                                displayName,
+                                statusMessage,
+                                familyName,
+                                notificationsEnabled,
+                                selectedNotificationSound,
+                                selectedCallRingtone
+                            )
+                        },
+                        enabled = !isSaving,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryTeal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("save_settings_button")
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Icon(imageVector = Icons.Default.Save, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("حفظ الإعدادات", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Data Protection & Manual Full Backup Card
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "حماية البيانات والنسخ الاحتياطي",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "لا يقوم تطبيق Family بحذف بياناتك تلقائياً أبداً. يمكنك إنشاء نسخة احتياطية كاملة لمحادثاتك وسجل مكالماتك في السحابة في أي وقت.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = onCreateBackup,
+                        enabled = !isBackingUp,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("create_backup_button")
+                    ) {
+                        if (isBackingUp) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(imageVector = Icons.Default.Backup, contentDescription = null, tint = PrimaryTeal)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("إنشاء نسخة احتياطية الآن")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sign Out
+        item {
+            Surface(
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onSignOut,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("sign_out_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "تسجيل الخروج",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }

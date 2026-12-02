@@ -95,40 +95,77 @@ jobs:
         with:
           gradle-version: 8.11.1
 
+      - name: Run Unit Tests
+        run: gradle :app:testDebugUnitTest --console=plain
+
       - name: Build Signed APK
         run: gradle assembleDebug --console=plain
 
-      - name: Prepare Release APK Assets
+      - name: Verify APK Upgrade Compatibility & Generate release.json
         run: |
-          VERSION_CODE=$((10 + GITHUB_RUN_NUMBER))
+          BUILT_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$BUILT_APK"
+
+          EFFECTIVE_RUN=$(( GITHUB_RUN_NUMBER > 16 ? GITHUB_RUN_NUMBER : 16 ))
+          VERSION_CODE=$(( 10 + EFFECTIVE_RUN ))
+          VERSION_NAME="1.0.${EFFECTIVE_RUN}"
+          TAG_NAME="v${VERSION_NAME}"
+          APK_FILE_NAME="Family-${TAG_NAME}.apk"
+
+          cp "$BUILT_APK" family-latest.apk
+          cp "$BUILT_APK" "$APK_FILE_NAME"
+
+          APK_SHA256="$(sha256sum family-latest.apk | awk '{print $1}')"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/family-latest.apk"
+
+          cat > release.json <<EOF
+          {
+            "versionName": "${VERSION_NAME}",
+            "versionCode": ${VERSION_CODE},
+            "tagName": "${TAG_NAME}",
+            "publishedAt": "${PUBLISHED_AT}",
+            "apkFileName": "family-latest.apk",
+            "apkSha256": "${APK_SHA256}",
+            "downloadUrl": "${DOWNLOAD_URL}",
+            "releaseNotes": "تحديث تطبيق Family (${TAG_NAME}) — تسجيل تلقائي عبر Google، محادثات 1-to-1 بالوسائط والرسائل الصوتية، ومكالمات صوت وفيديو HD مع مستشعر التقارب والإشعارات الفورية في الخلفية."
+          }
+          EOF
+
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-          cp app/build/outputs/apk/debug/app-debug.apk family-latest.apk
-          cp app/build/outputs/apk/debug/app-debug.apk "Family-v1.0.${GITHUB_RUN_NUMBER}.apk"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          echo "APK_FILE_NAME=${APK_FILE_NAME}" >> "$GITHUB_ENV"
+          echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
+          cat release.json
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: family-signed-apk-v1.0.${{ github.run_number }}
+          name: family-signed-apk-${{ env.TAG_NAME }}
           path: |
             family-latest.apk
-            Family-v1.0.${{ github.run_number }}.apk
+            ${{ env.APK_FILE_NAME }}
+            release.json
           if-no-files-found: error
 
       - name: Publish New GitHub Release
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Family ❤️ v1.0.${{ github.run_number }}
+          tag_name: ${{ env.TAG_NAME }}
+          name: Family ❤️ ${{ env.TAG_NAME }}
           body: |
-            ### إصدار جديد من تطبيق Family ❤️ (v1.0.${{ github.run_number }})
-            - **رقم الإصدار (`versionName`)**: `1.0.${{ github.run_number }}`
+            ### إصدار جديد من تطبيق Family ❤️ (${{ env.TAG_NAME }})
+            - **رقم الإصدار (`versionName`)**: `${{ env.VERSION_NAME }}`
             - **كود البناء (`versionCode`)**: `${{ env.VERSION_CODE }}`
-            - **التوقيع الرقمي**: موقّع بنفس شهادة التوقيع الموحدة (`SHA-1: 1C:4E:4E:FC:5D:B2:AC:41:5B:83:30:E3:D1:2C:AA:69:C1:C9:6D:C2`) لضمان التحديث السلس فوق النسخة المثبتة دون فقدان البيانات وبنفس ربط تسجيل الدخول بحساب Google.
-            - **طريقة التحديث**: سيقوم التطبيق بإشعارك تلقائياً بوجود هذا التحديث عند فتحه، أو يمكنك تحميل `family-latest.apk` وتثبيته مباشرةً.
+            - **بصمة SHA-256 للملف**: `${{ env.APK_SHA256 }}`
+            - **التوقيع الرقمي**: موقّع بنفس شهادة التوقيع الموحدة لضمان التحديث السلس فوق النسخة المثبتة دون فقدان البيانات وبنفس ربط تسجيل الدخول بحساب Google.
+            - **طريقة التحديث**: سيقوم التطبيق بإشعارك تلقائياً بوجود هذا التحديث عند فتحه، وتنزيله والتحقق من SHA-256 والتوقيع ثم تثبيته مباشرةً.
           files: |
             family-latest.apk
-            Family-v1.0.${{ github.run_number }}.apk
+            ${{ env.APK_FILE_NAME }}
+            release.json
           draft: false
           prerelease: false
         env:

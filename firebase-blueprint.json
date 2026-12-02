@@ -2,303 +2,89 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user's profile and family settings.",
+      "description": "Private authenticated user profile, notification sound preferences, and FCM token.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "The UID of the authenticated user."
-        },
-        "username": {
-          "type": "string",
-          "description": "Unique family username chosen by the user."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Display name shown to family members."
-        },
-        "statusMessage": {
-          "type": "string",
-          "description": "Short personal status message."
-        },
-        "familyName": {
-          "type": "string",
-          "description": "Name of the closed family group."
-        },
-        "notificationsEnabled": {
-          "type": "boolean",
-          "description": "Whether notifications are enabled."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
-        }
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "customPhotoRemoved": { "type": "boolean" },
+        "statusMessage": { "type": "string" },
+        "familyName": { "type": "string" },
+        "notificationsEnabled": { "type": "boolean" },
+        "notificationSoundUri": { "type": "string" },
+        "callRingtoneUri": { "type": "string" },
+        "fcmToken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "username",
-        "displayName",
-        "statusMessage",
-        "familyName",
-        "notificationsEnabled",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
     },
-    "FamilyMember": {
-      "title": "FamilyMember",
-      "description": "A member in the user's closed family group (up to 5 approved members).",
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Global registered user directory entry visible to all signed-in Family users.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "The UID of the authenticated owner."
-        },
-        "username": {
-          "type": "string",
-          "description": "Username of the family member."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Display name of the family member."
-        },
-        "relation": {
-          "type": "string",
-          "description": "Family relationship label."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["approved", "pending"],
-          "description": "Approval status in the closed family group."
-        },
-        "isOnline": {
-          "type": "boolean",
-          "description": "Online presence indicator."
-        },
-        "avatarColor": {
-          "type": "string",
-          "description": "Hex color code for the member avatar."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
-        }
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "statusMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastSeen": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "username",
-        "displayName",
-        "relation",
-        "status",
-        "isOnline",
-        "avatarColor",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["uid", "displayName", "updatedAt"]
     },
-    "ChatMessage": {
-      "title": "ChatMessage",
-      "description": "A message in a family conversation.",
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Deterministic 1-to-1 private conversation between two registered users.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "The UID of the authenticated owner."
-        },
-        "conversationId": {
-          "type": "string",
-          "description": "Identifier of the conversation (e.g. family_group or member ID)."
-        },
-        "conversationTitle": {
-          "type": "string",
-          "description": "Display title of the conversation."
-        },
-        "senderName": {
-          "type": "string",
-          "description": "Name of the message sender."
-        },
-        "text": {
-          "type": "string",
-          "description": "Message text content."
-        },
-        "isFromMe": {
-          "type": "boolean",
-          "description": "Whether the message was sent by the current user."
-        },
-        "messageType": {
-          "type": "string",
-          "enum": ["text", "checkin", "heart"],
-          "description": "Type of family message."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
-        }
+        "conversationId": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "participantPhotos": { "type": "object" },
+        "lastMessage": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "conversationId",
-        "conversationTitle",
-        "senderName",
-        "text",
-        "isFromMe",
-        "messageType",
-        "createdAt"
-      ]
+      "required": ["conversationId", "participantIds", "updatedAt"]
     },
-    "CallRecord": {
-      "title": "CallRecord",
-      "description": "A voice or video call record with a family member.",
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private 1-to-1 chat message supporting text, images, videos, files, and voice notes.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "The UID of the authenticated owner."
-        },
-        "memberName": {
-          "type": "string",
-          "description": "Name of the family member or group called."
-        },
-        "memberRelation": {
-          "type": "string",
-          "description": "Relationship label of the family member."
-        },
-        "callType": {
-          "type": "string",
-          "enum": ["voice", "video"],
-          "description": "Voice or video call type."
-        },
-        "direction": {
-          "type": "string",
-          "enum": ["outgoing", "incoming", "missed"],
-          "description": "Direction/status of the call."
-        },
-        "durationSeconds": {
-          "type": "integer",
-          "description": "Call duration in seconds."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
-        }
+        "messageId": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["text", "checkin", "heart", "image", "video", "audio", "file"] },
+        "mediaUrl": { "type": "string" },
+        "mediaFileName": { "type": "string" },
+        "mediaMimeType": { "type": "string" },
+        "mediaSizeBytes": { "type": "integer" },
+        "mediaDurationMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "memberName",
-        "memberRelation",
-        "callType",
-        "direction",
-        "durationSeconds",
-        "createdAt"
-      ]
-    },
-    "FamilyUpdate": {
-      "title": "FamilyUpdate",
-      "description": "A family news post, occasion announcement, or app update item.",
-      "type": "object",
-      "properties": {
-        "userId": {
-          "type": "string",
-          "description": "The UID of the authenticated owner."
-        },
-        "authorName": {
-          "type": "string",
-          "description": "Name of the family member who posted the update."
-        },
-        "title": {
-          "type": "string",
-          "description": "Headline of the update."
-        },
-        "content": {
-          "type": "string",
-          "description": "Body text of the update."
-        },
-        "category": {
-          "type": "string",
-          "enum": ["family_news", "occasion", "release"],
-          "description": "Update category."
-        },
-        "likesCount": {
-          "type": "integer",
-          "description": "Number of family hearts/likes."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
-        }
-      },
-      "required": [
-        "userId",
-        "authorName",
-        "title",
-        "content",
-        "category",
-        "likesCount",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "UserDirectoryEntry": {
-      "title": "UserDirectoryEntry",
-      "description": "Non-PII username-to-UID lookup entry for calling family members.",
-      "type": "object",
-      "properties": {
-        "userId": {
-          "type": "string",
-          "description": "UID of the registered family user."
-        },
-        "username": {
-          "type": "string",
-          "description": "Registered family username."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Display name of the user."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
-        }
-      },
-      "required": [
-        "userId",
-        "username",
-        "displayName",
-        "updatedAt"
-      ]
+      "required": ["conversationId", "participantIds", "senderId", "senderName", "messageType", "createdAt"]
     },
     "CallSession": {
       "title": "CallSession",
-      "description": "Real-time voice/video call signaling session synchronized between caller and callee.",
+      "description": "Real-time WebRTC voice & HD video call signaling session between two participants.",
       "type": "object",
       "properties": {
         "callerUid": { "type": "string" },
         "callerName": { "type": "string" },
-        "callerUsername": { "type": "string" },
+        "callerPhoto": { "type": "string" },
         "calleeUid": { "type": "string" },
         "calleeName": { "type": "string" },
-        "calleeUsername": { "type": "string" },
         "memberRelation": { "type": "string" },
         "participantUids": { "type": "array" },
         "callType": { "type": "string", "enum": ["voice", "video"] },
@@ -315,31 +101,15 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "callerUid",
-        "callerName",
-        "callerUsername",
-        "calleeUid",
-        "calleeName",
-        "calleeUsername",
-        "memberRelation",
-        "participantUids",
-        "callType",
-        "status",
-        "callerVideoEnabled",
-        "calleeVideoEnabled",
-        "callerCameraFacing",
-        "calleeCameraFacing",
-        "offerSdp",
-        "answerSdp",
-        "endedByUid",
-        "endedByName",
-        "createdAt",
-        "updatedAt"
+        "callerUid", "callerName", "calleeUid", "calleeName", "participantUids",
+        "callType", "status", "callerVideoEnabled", "calleeVideoEnabled",
+        "callerCameraFacing", "calleeCameraFacing", "offerSdp", "answerSdp",
+        "endedByUid", "endedByName", "createdAt", "updatedAt"
       ]
     },
     "IceCandidateRecord": {
       "title": "IceCandidateRecord",
-      "description": "WebRTC ICE candidate exchanged within a call session.",
+      "description": "WebRTC ICE candidate exchanged inside a call session.",
       "type": "object",
       "properties": {
         "senderUid": { "type": "string" },
@@ -349,48 +119,63 @@
         "candidate": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "senderUid",
-        "participantUids",
-        "sdpMid",
-        "sdpMLineIndex",
-        "candidate",
-        "createdAt"
-      ]
+      "required": ["senderUid", "participantUids", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "User call log entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "peerUid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "memberRelation": { "type": "string" },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "direction": { "type": "string", "enum": ["outgoing", "incoming", "missed"] },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberName", "callType", "direction", "durationSeconds", "createdAt"]
+    },
+    "FamilyUpdate": {
+      "title": "FamilyUpdate",
+      "description": "Shared family wall news and occasion post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string", "enum": ["family_news", "occasion", "release"] },
+        "likesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "title", "content", "category", "likesCount", "createdAt", "updatedAt"]
+    },
+    "DataBackup": {
+      "title": "DataBackup",
+      "description": "Owner-only full user data snapshot backup.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "reason": { "type": "string" },
+        "recordCount": { "type": "integer" },
+        "backupDataJson": { "type": "string" },
+        "backedUpAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reason", "recordCount", "backupDataJson", "backedUpAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": "UserProfile",
-      "description": "Stores per-user profile settings and chosen username."
-    },
-    "/user_directory/{lookupKey}": {
-      "schema": "UserDirectoryEntry",
-      "description": "Exact-get non-PII lookup mapping hashed username to UID."
-    },
-    "/family_members/{memberId}": {
-      "schema": "FamilyMember",
-      "description": "Stores members of the user's closed family group."
-    },
-    "/messages/{messageId}": {
-      "schema": "ChatMessage",
-      "description": "Stores real-time family chat messages."
-    },
-    "/calls/{callId}": {
-      "schema": "CallRecord",
-      "description": "Stores voice and video call logs."
-    },
-    "/updates/{updateId}": {
-      "schema": "FamilyUpdate",
-      "description": "Stores family wall updates and release notes."
-    },
-    "/call_sessions/{sessionId}": {
-      "schema": "CallSession",
-      "description": "Stores active and ended real-time voice/video call sessions."
-    },
-    "/call_sessions/{sessionId}/ice_candidates/{candidateId}": {
-      "schema": "IceCandidateRecord",
-      "description": "Stores WebRTC ICE candidates for a call session."
-    }
+    "/users/{userId}": { "schema": "UserProfile", "description": "Private user account settings." },
+    "/public_profiles/{userId}": { "schema": "PublicProfile", "description": "Global directory of all registered Google users." },
+    "/conversations/{conversationId}": { "schema": "Conversation", "description": "Private 1-to-1 conversations." },
+    "/conversations/{conversationId}/messages/{messageId}": { "schema": "DirectMessage", "description": "Real-time messages & media attachments." },
+    "/call_sessions/{sessionId}": { "schema": "CallSession", "description": "Real-time WebRTC voice/video signaling sessions." },
+    "/call_sessions/{sessionId}/ice_candidates/{candidateId}": { "schema": "IceCandidateRecord", "description": "WebRTC ICE candidates." },
+    "/calls/{callId}": { "schema": "CallRecord", "description": "Per-user call history logs." },
+    "/updates/{updateId}": { "schema": "FamilyUpdate", "description": "Family updates wall." },
+    "/user_backups/{backupId}": { "schema": "DataBackup", "description": "Full user data backups." }
   }
 }

@@ -16,9 +16,12 @@ android {
         minSdk = 26
         targetSdk = 35
         val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        versionCode = if (ciRunNumber != null && ciRunNumber > 0) 10 + ciRunNumber else 2
-        versionName = if (ciRunNumber != null && ciRunNumber > 0) "1.0.$ciRunNumber" else "1.0.1"
-        resValue("string", "github_repo_default", System.getenv("GITHUB_REPOSITORY") ?: "")
+        val effectiveRun = if (ciRunNumber != null && ciRunNumber >= 16) ciRunNumber else 16
+        versionCode = 10 + effectiveRun
+        versionName = "1.0.$effectiveRun"
+        val githubRepo = System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() } ?: "mahmoudhindam9-stack/Family"
+        resValue("string", "github_repo_default", githubRepo)
+        buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
     }
 
     signingConfigs {
@@ -38,6 +41,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -75,6 +79,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 
+    // Image loading for profile avatars and chat media attachments
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
     // Real-time WebRTC voice & video calling
     implementation("io.getstream:stream-webrtc-android:1.3.10")
 
@@ -83,6 +90,7 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.firebase:firebase-storage")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
@@ -95,4 +103,5 @@ dependencies {
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("com.google.truth:truth:1.4.4")
     testImplementation("org.jetbrains.kotlin:kotlin-test:2.0.21")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }

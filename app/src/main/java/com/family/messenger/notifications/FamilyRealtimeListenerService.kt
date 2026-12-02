@@ -194,34 +194,41 @@ class FamilyRealtimeListenerService : Service() {
                 }
             }
 
-        // 2. Real-time incoming messages listener (triggers status-bar & heads-up notification immediately)
-        messagesListener = db.collection("messages")
-            .whereEqualTo("userId", userId)
+        // 2. Real-time incoming private 1-to-1 messages listener (via /conversations)
+        messagesListener = db.collection("conversations")
+            .whereArrayContains("participantIds", userId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
 
                 if (!initialMessagesLoaded) {
                     snapshot.documents.forEach { doc ->
-                        notifiedMessageIds.add(doc.id)
+                        val ts = doc.getTimestamp("lastMessageAt")?.seconds ?: 0L
+                        val msg = doc.getString("lastMessage") ?: ""
+                        notifiedMessageIds.add("${doc.id}:$ts:$msg")
                     }
                     initialMessagesLoaded = true
                     return@addSnapshotListener
                 }
 
                 for (change in snapshot.documentChanges) {
-                    if (change.type == DocumentChange.Type.ADDED) {
+                    if (change.type == DocumentChange.Type.ADDED || change.type == DocumentChange.Type.MODIFIED) {
                         val doc = change.document
-                        if (!notifiedMessageIds.add(doc.id)) continue
-                        val isFromMe = doc.getBoolean("isFromMe") ?: true
-                        if (isFromMe) continue
-                        val convId = doc.getString("conversationId") ?: "family_group"
-                        val senderName = doc.getString("senderName") ?: "رسالة عائلية"
-                        val text = doc.getString("text") ?: "رسالة جديدة"
+                        val lastSenderId = doc.getString("lastSenderId") ?: ""
+                        val lastMessage = doc.getString("lastMessage") ?: ""
+                        if (lastSenderId.isBlank() || lastSenderId == userId || lastMessage.isBlank()) continue
+
+                        val ts = doc.getTimestamp("lastMessageAt")?.seconds ?: 0L
+                        val dedupKey = "${doc.id}:$ts:$lastMessage"
+                        if (!notifiedMessageIds.add(dedupKey)) continue
+
+                        @Suppress("UNCHECKED_CAST")
+                        val namesMap = doc.get("participantNames") as? Map<String, String>
+                        val senderName = namesMap?.get(lastSenderId)?.takeIf { it.isNotBlank() } ?: "رسالة عائلية"
                         FamilyNotificationManager.showIncomingMessageNotification(
                             context = applicationContext,
-                            conversationId = convId,
+                            conversationId = doc.id,
                             senderName = senderName,
-                            messageText = text,
+                            messageText = lastMessage,
                             notificationsEnabled = true
                         )
                     }

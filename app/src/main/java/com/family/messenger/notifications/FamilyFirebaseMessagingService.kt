@@ -32,7 +32,12 @@ class FamilyFirebaseMessagingService : FirebaseMessagingService() {
             )
             db.collection("users")
                 .document(uid)
-                .set(mapOf("fcmToken" to token), SetOptions.merge())
+                .update(
+                    mapOf(
+                        "fcmToken" to token,
+                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                    )
+                )
         } catch (e: Exception) {
             Log.w(TAG, "Could not persist FCM token right now", e)
         }

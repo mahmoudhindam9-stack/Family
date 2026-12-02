@@ -1,11 +1,10 @@
 package com.family.messenger.update
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -15,44 +14,67 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class GitHubUpdateManagerTest {
 
-    private lateinit var context: Context
+    @Test
+    fun parsesReleaseAndCompanionMetadataCorrectly() {
+        val githubJson = """
+            {
+              "tag_name": "v1.0.17",
+              "html_url": "https://github.com/mahmoudhindam9-stack/Family/releases/tag/v1.0.17",
+              "published_at": "2026-12-01T12:00:00Z",
+              "body": "Release body notes",
+              "assets": [
+                {
+                  "name": "Family-v1.0.17.apk",
+                  "browser_download_url": "https://example.com/Family-v1.0.17.apk"
+                },
+                {
+                  "name": "family-latest.apk",
+                  "browser_download_url": "https://example.com/family-latest.apk",
+                  "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                }
+              ]
+            }
+        """.trimIndent()
 
-    @Before
-    fun setUp() {
-        context = ApplicationProvider.getApplicationContext()
-        context.getSharedPreferences("family_github_update_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        val metaJson = """
+            {
+              "versionName": "1.0.17",
+              "versionCode": 27,
+              "releaseNotes": "تحديث جديد ومهم",
+              "apkSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+        """.trimIndent()
+
+        val info = GitHubUpdateManager.parseReleaseFromGitHubJson(githubJson, metaJson)
+        assertNotNull(info)
+        assertEquals("v1.0.17", info!!.tagName)
+        assertEquals("1.0.17", info.versionName)
+        assertEquals(27, info.versionCode)
+        assertEquals("family-latest.apk", info.apkFileName)
+        assertEquals("https://example.com/family-latest.apk", info.apkDownloadUrl)
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", info.apkSha256)
+        assertEquals("تحديث جديد ومهم", info.releaseNotes)
     }
 
     @Test
-    fun normalizeRepoSlug_stripsHttpsGitAndSlashes() {
-        assertEquals(
-            "mahmoudhindam9-stack/Family",
-            GitHubUpdateManager.normalizeRepoSlug("https://github.com/mahmoudhindam9-stack/Family.git/")
-        )
-        assertEquals(
-            "mahmoudhindam9-stack/Family",
-            GitHubUpdateManager.normalizeRepoSlug("mahmoudhindam9-stack/Family")
-        )
+    fun comparesVersionCodesAndSemVerAccurately() {
+        assertTrue(GitHubUpdateManager.isNewerRelease("1.0.17", 27, "1.0.16", 26))
+        assertFalse(GitHubUpdateManager.isNewerRelease("1.0.16", 26, "1.0.16", 26))
+        assertFalse(GitHubUpdateManager.isNewerRelease("1.0.14", 24, "1.0.16", 26))
+        assertTrue(GitHubUpdateManager.compareSemVer("1.0.16", "1.0.14") > 0)
+        assertEquals(0, GitHubUpdateManager.compareSemVer("v1.0.16", "1.0.16"))
     }
 
     @Test
-    fun configuredRepo_andAutoCheckPreferences_persistAcrossReads() {
-        GitHubUpdateManager.setConfiguredRepo(context, "https://github.com/mahmoudhindam9-stack/Family")
-        assertEquals("mahmoudhindam9-stack/Family", GitHubUpdateManager.getConfiguredRepo(context))
-
-        assertTrue(GitHubUpdateManager.isAutoCheckEnabled(context))
-        GitHubUpdateManager.setAutoCheckEnabled(context, false)
-        assertFalse(GitHubUpdateManager.isAutoCheckEnabled(context))
-    }
-
-    @Test
-    fun isRemoteVersionNewer_comparesSemanticVersionsCorrectly() {
-        assertFalse(GitHubUpdateManager.isRemoteVersionNewer("v1.0.14", "1.0.14"))
-        assertTrue(GitHubUpdateManager.isRemoteVersionNewer("v1.0.15", "1.0.14"))
-        assertFalse(GitHubUpdateManager.isRemoteVersionNewer("v1.0.13", "1.0.14"))
-        assertTrue(GitHubUpdateManager.isRemoteVersionNewer("v1.1.0", "1.0.99"))
+    fun computesFileSha256Correctly() {
+        val temp = File.createTempFile("family_sha_test", ".bin")
+        try {
+            temp.writeText("family-release-check")
+            val digest = GitHubUpdateManager.computeSha256Hex(temp)
+            assertEquals(64, digest.length)
+            assertEquals(digest.lowercase(), digest)
+        } finally {
+            temp.delete()
+        }
     }
 }

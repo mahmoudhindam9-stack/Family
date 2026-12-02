@@ -1,770 +1,740 @@
 package com.family.messenger.data
 
 import android.content.Context
+import android.util.Log
 import com.family.messenger.R
 import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
-import com.google.firebase.firestore.snapshots
-import kotlinx.coroutines.CancellationException
+import com.google.firebase.firestore.firestore
+import com.google.firebase.messaging.FirebaseMessaging
+import java.util.UUID
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
-import java.security.MessageDigest
+import org.json.JSONArray
+import org.json.JSONObject
 
-class FamilyRepository(private val db: FirebaseFirestore) {
+private const val TAG = "FamilyRepository"
 
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
-
-    private val auth = Firebase.auth
-
-    private fun requireUserId(): String {
-        return auth.currentUser?.uid
-            ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً.")
-    }
-
-    fun observeUserProfile(userId: String = requireUserId()): Flow<UserProfile?> = flow {
-        val path = "users/$userId"
-        emitAll(
-            db.collection("users").document(userId)
-                .snapshots()
-                .map { snapshot ->
-                    if (snapshot.exists()) {
-                        snapshot.toObject(
-                            UserProfile::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    } else {
-                        null
-                    }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeFamilyMembers(userId: String = requireUserId()): Flow<List<FamilyMember>> = flow {
-        val path = "family_members"
-        emitAll(
-            db.collection(path)
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        FamilyMember::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeMessages(userId: String = requireUserId()): Flow<List<ChatMessage>> = flow {
-        val path = "messages"
-        emitAll(
-            db.collection(path)
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        ChatMessage::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeCalls(userId: String = requireUserId()): Flow<List<CallRecord>> = flow {
-        val path = "calls"
-        emitAll(
-            db.collection(path)
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        CallRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeUpdates(userId: String = requireUserId()): Flow<List<FamilyUpdate>> = flow {
-        val path = "updates"
-        emitAll(
-            db.collection(path)
-                .whereEqualTo("userId", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        FamilyUpdate::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    suspend fun getUserProfile(userId: String = requireUserId()): Result<UserProfile?> = runCatching {
-        val docRef = db.collection("users").document(userId)
-        try {
-            val snap = docRef.get().await()
-            if (snap.exists()) {
-                snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else {
-                null
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, docRef.path)
-            throw e
-        }
-    }
-
-    private fun isOfflineError(error: Throwable): Boolean {
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError?.code == FirebaseFirestoreException.Code.UNAVAILABLE) return true
-        val msg = error.message?.lowercase().orEmpty()
-        return msg.contains("offline") || msg.contains("unavailable")
-    }
-
-    private suspend fun getDocumentResilient(docRef: com.google.firebase.firestore.DocumentReference): DocumentSnapshot? {
-        try {
-            withTimeoutOrNull(1500L) { db.enableNetwork().await() }
-        } catch (_: Exception) {
-        }
-
-        // Attempt 1 & 2 (handles brief Wi-Fi/LTE handovers or cold gRPC start right after Google Sign-In)
-        for (attempt in 0..1) {
-            try {
-                val snap = withTimeoutOrNull(3500L) { docRef.get().await() }
-                if (snap != null) return snap
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isOfflineError(e)) {
-                    handleFirestoreError(e, OperationType.GET, docRef.path)
-                    throw e
-                }
-                if (attempt == 0) {
-                    delay(700L)
-                }
-            }
-        }
-
-        // Offline fallback: read from local Firestore cache instead of failing login
-        return try {
-            docRef.get(Source.CACHE).await()
-        } catch (_: Exception) {
-            null
-        }
-    }
+/**
+ * Contract for all Firestore data operations in Family so business logic can be
+ * cleanly tested with fake repositories as well as backed by live Firestore.
+ */
+interface FamilyDataSource {
+    fun currentUid(): String?
+    suspend fun autoRegisterGoogleUser(user: FirebaseUser): Result<UserProfile>
+    fun observeUserProfile(userId: String): Flow<FirestoreUiState<UserProfile?>>
+    fun observePublicDirectory(excludeUid: String): Flow<FirestoreUiState<List<PublicProfile>>>
+    fun observeConversations(userId: String): Flow<FirestoreUiState<List<Conversation>>>
+    fun observeConversationMessages(conversationId: String): Flow<FirestoreUiState<List<DirectMessage>>>
+    suspend fun ensurePrivateConversation(currentUser: UserProfile, peer: PublicProfile): Result<Conversation>
+    suspend fun sendDirectMessage(
+        conversation: Conversation,
+        sender: UserProfile,
+        text: String,
+        messageType: String = "text",
+        attachment: MediaAttachmentPayload? = null
+    ): Result<DirectMessage>
 
     suspend fun saveUserProfile(
-        username: String,
-        displayName: String = username,
-        statusMessage: String = "متاح للعائلة ❤️",
-        familyName: String = "عائلتي ❤️",
-        notificationsEnabled: Boolean = true,
-        seedStarterDataIfNew: Boolean = true
-    ): Result<UserProfile> = runCatching {
-        val uid = requireUserId()
-        val cleanUsername = username.trim().take(40).let { if (it.length < 2) "${it}_1" else it }
-        val cleanDisplay = displayName.trim().ifBlank { cleanUsername }.take(60)
-        val cleanStatus = statusMessage.trim().ifBlank { "متاح للعائلة ❤️" }.take(120)
-        val cleanFamily = familyName.trim().ifBlank { "عائلتي ❤️" }.take(60)
-
-        try {
-            withTimeoutOrNull(2500L) { auth.currentUser?.getIdToken(false)?.await() }
-        } catch (_: Exception) {
-        }
-
-        val docRef = db.collection("users").document(uid)
-        val existingSnap = getDocumentResilient(docRef)
-
-        if (existingSnap == null || !existingSnap.exists()) {
-            val createPayload = mapOf(
-                "userId" to uid,
-                "username" to cleanUsername,
-                "displayName" to cleanDisplay,
-                "statusMessage" to cleanStatus,
-                "familyName" to cleanFamily,
-                "notificationsEnabled" to notificationsEnabled,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            try {
-                // Firestore queues writes locally immediately; await server ack with a bounded timeout so offline logins still succeed and auto-sync later
-                val writeTask = docRef.set(createPayload)
-                withTimeoutOrNull(4500L) { writeTask.await() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isOfflineError(e)) {
-                    handleFirestoreError(e, OperationType.CREATE, docRef.path)
-                    throw e
-                }
-            }
-
-            if (seedStarterDataIfNew) {
-                seedInitialFamilySpace(uid, cleanDisplay)
-            }
-        } else {
-            val updatePayload = mapOf(
-                "username" to cleanUsername,
-                "displayName" to cleanDisplay,
-                "statusMessage" to cleanStatus,
-                "familyName" to cleanFamily,
-                "notificationsEnabled" to notificationsEnabled,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            try {
-                val writeTask = docRef.update(updatePayload)
-                withTimeoutOrNull(4500L) { writeTask.await() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isOfflineError(e)) {
-                    handleFirestoreError(e, OperationType.UPDATE, docRef.path)
-                    throw e
-                }
-            }
-        }
-
-        upsertDirectoryEntry(uid, cleanUsername, cleanDisplay)
-
-        UserProfile(
-            id = uid,
-            userId = uid,
-            username = cleanUsername,
-            displayName = cleanDisplay,
-            statusMessage = cleanStatus,
-            familyName = cleanFamily,
-            notificationsEnabled = notificationsEnabled
-        )
-    }
-
-    fun usernameLookupKey(username: String): String {
-        val normalized = username.trim().lowercase()
-        val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
-    }
-
-    private suspend fun upsertDirectoryEntry(uid: String, username: String, displayName: String) {
-        val cleanUser = username.trim().take(40)
-        if (cleanUser.length < 2) return
-        val key = usernameLookupKey(cleanUser)
-        val docRef = db.collection("user_directory").document(key)
-        try {
-            val snap = getDocumentResilient(docRef)
-            if (snap == null || !snap.exists()) {
-                val payload = mapOf(
-                    "userId" to uid,
-                    "username" to cleanUser,
-                    "displayName" to displayName.trim().ifBlank { cleanUser }.take(60),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                val task = docRef.set(payload)
-                withTimeoutOrNull(3000L) { task.await() }
-            } else if (snap.getString("userId") == uid) {
-                val payload = mapOf(
-                    "username" to cleanUser,
-                    "displayName" to displayName.trim().ifBlank { cleanUser }.take(60),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                val task = docRef.update(payload)
-                withTimeoutOrNull(3000L) { task.await() }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docRef.path)
-        }
-    }
-
-    suspend fun lookupUserByUsername(username: String): Result<UserDirectoryEntry?> = runCatching {
-        requireUserId()
-        val clean = username.trim().lowercase()
-        if (clean.length < 2) return@runCatching null
-        val docRef = db.collection("user_directory").document(usernameLookupKey(clean))
-        try {
-            val snap = docRef.get().await()
-            if (snap.exists()) {
-                snap.toObject(UserDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else {
-                null
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, docRef.path)
-            throw e
-        }
-    }
-
-    private suspend fun seedInitialFamilySpace(uid: String, userDisplayName: String) {
-        try {
-            val existingMembers = withTimeoutOrNull(3000L) {
-                db.collection("family_members")
-                    .whereEqualTo("userId", uid)
-                    .get()
-                    .await()
-            } ?: return
-            if (!existingMembers.isEmpty) return
-
-            // Add 2 approved starter family members and 1 pending request
-            val starterMembers = listOf(
-                mapOf(
-                    "userId" to uid,
-                    "username" to "mom_family",
-                    "displayName" to "ست الحبايب (أمي)",
-                    "relation" to "الأم",
-                    "status" to "approved",
-                    "isOnline" to true,
-                    "avatarColor" to "#D81B60",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "username" to "dad_family",
-                    "displayName" to "والدي الغالي (أبي)",
-                    "relation" to "الأب",
-                    "status" to "approved",
-                    "isOnline" to true,
-                    "avatarColor" to "#167C63",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "username" to "ahmed_bro",
-                    "displayName" to "أحمد",
-                    "relation" to "الأخ",
-                    "status" to "pending",
-                    "isOnline" to false,
-                    "avatarColor" to "#1E88E5",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            for (member in starterMembers) {
-                val task = db.collection("family_members").document().set(member)
-                withTimeoutOrNull(1500L) { task.await() }
-            }
-
-            // Add welcome messages in Family Group
-            val welcomeMessages = listOf(
-                mapOf(
-                    "userId" to uid,
-                    "conversationId" to "family_group",
-                    "conversationTitle" to "محادثة العائلة ❤️",
-                    "senderName" to "ست الحبايب (أمي)",
-                    "text" to "نورت بيتك وعائلتك يا $userDisplayName ❤️ طمنا عليك دايمًا!",
-                    "isFromMe" to false,
-                    "messageType" to "text",
-                    "createdAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "conversationId" to "family_group",
-                    "conversationTitle" to "محادثة العائلة ❤️",
-                    "senderName" to "والدي الغالي (أبي)",
-                    "text" to "أهلاً بك في مساحة العائلة الخاصة. تجمعنا المودة والاطمئنان.",
-                    "isFromMe" to false,
-                    "messageType" to "checkin",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            for (msg in welcomeMessages) {
-                val task = db.collection("messages").document().set(msg)
-                withTimeoutOrNull(1500L) { task.await() }
-            }
-
-            // Add starter family update & release info
-            val starterUpdates = listOf(
-                mapOf(
-                    "userId" to uid,
-                    "authorName" to "ست الحبايب (أمي)",
-                    "title" to "تجمع الغداء العائلي يوم الجمعة",
-                    "content" to "في انتظاركم جميعًا يوم الجمعة القادم بعد الصلاة، لا تتأخروا ❤️",
-                    "category" to "occasion",
-                    "likesCount" to 3L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "authorName" to "نظام Family",
-                    "title" to "الإصدار 1.0.0 — متصل ومؤمّن",
-                    "content" to "تم ربط حساب Google وقاعدة بيانات العائلة الفورية بنجاح مع حماية كاملة لأفراد الأسرة (بحد أقصى 5 أعضاء معتمدين).",
-                    "category" to "release",
-                    "likesCount" to 5L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            for (upd in starterUpdates) {
-                val task = db.collection("updates").document().set(upd)
-                withTimeoutOrNull(1500L) { task.await() }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Non-fatal if seeding encounters an issue
-            handleFirestoreError(e, OperationType.WRITE, "seedInitialFamilySpace")
-        }
-    }
-
-    suspend fun addFamilyMember(
-        username: String,
         displayName: String,
-        relation: String,
-        status: String = "approved"
-    ): Result<String> = runCatching {
-        val uid = requireUserId()
-        val cleanUser = username.trim().take(40).let { if (it.length < 2) "${it}_m" else it }
-        val cleanDisplay = displayName.trim().ifBlank { cleanUser }.take(60)
-        val cleanRelation = relation.trim().ifBlank { "عضو العائلة" }.take(40)
-        val validStatus = if (status == "pending") "pending" else "approved"
+        statusMessage: String,
+        familyName: String,
+        notificationsEnabled: Boolean,
+        notificationSoundUri: String,
+        callRingtoneUri: String
+    ): Result<Unit>
 
-        val colors = listOf("#167C63", "#D81B60", "#1E88E5", "#8E24AA", "#F4511E")
-        val avatarColor = colors[kotlin.math.abs(cleanUser.hashCode()) % colors.size]
+    suspend fun updateProfilePicture(photoUrl: String, customPhotoRemoved: Boolean): Result<Unit>
+    suspend fun createFullUserDataBackup(reason: String = "manual_backup"): Result<DataBackup>
 
-        val docRef = db.collection("family_members").document()
-        val payload = mapOf(
-            "userId" to uid,
-            "username" to cleanUser,
-            "displayName" to cleanDisplay,
-            "relation" to cleanRelation,
-            "status" to validStatus,
-            "isOnline" to true,
-            "avatarColor" to avatarColor,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        try {
-            docRef.set(payload).await()
-            docRef.id
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            throw e
-        }
-    }
+    // Real-time WebRTC Call Sessions & ICE Candidates
+    fun observeCallSessions(userId: String): Flow<List<CallSession>>
+    fun observeCallSession(sessionId: String): Flow<CallSession?>
+    suspend fun createCallSession(
+        callerProfile: UserProfile,
+        peerUid: String,
+        calleeName: String,
+        memberRelation: String,
+        callType: String
+    ): Result<CallSession>
 
-    suspend fun approveFamilyMember(memberId: String): Result<Unit> = runCatching {
-        requireUserId()
-        val docRef = db.collection("family_members").document(memberId)
-        val payload = mapOf(
-            "status" to "approved",
-            "isOnline" to true,
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        try {
-            docRef.update(payload).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
-            throw e
-        }
-    }
+    suspend fun updateCallSession(sessionId: String, updates: Map<String, Any>): Result<Unit>
+    suspend fun endCallSession(
+        sessionId: String,
+        endedByName: String,
+        status: String = "ended"
+    ): Result<Unit>
 
-    suspend fun deleteFamilyMember(memberId: String): Result<Unit> = runCatching {
-        requireUserId()
-        val docRef = db.collection("family_members").document(memberId)
-        try {
-            docRef.delete().await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docRef.path)
-            throw e
-        }
-    }
+    suspend fun sendIceCandidate(
+        sessionId: String,
+        participantUids: List<String>,
+        sdpMid: String,
+        sdpMLineIndex: Int,
+        candidate: String
+    ): Result<Unit>
 
-    suspend fun sendMessage(
-        conversationId: String,
-        conversationTitle: String,
-        senderName: String,
-        text: String,
-        isFromMe: Boolean = true,
-        messageType: String = "text"
-    ): Result<String> = runCatching {
-        val uid = requireUserId()
-        val cleanText = text.trim().take(1000)
-        require(cleanText.isNotEmpty()) { "الرسالة فارغة" }
-        val validType = if (messageType in listOf("text", "checkin", "heart")) messageType else "text"
+    fun observeIceCandidates(sessionId: String, currentUid: String): Flow<List<IceCandidateRecord>>
 
-        val docRef = db.collection("messages").document()
-        val payload = mapOf(
-            "userId" to uid,
-            "conversationId" to conversationId.trim().ifBlank { "family_group" }.take(80),
-            "conversationTitle" to conversationTitle.trim().ifBlank { "محادثة العائلة ❤️" }.take(60),
-            "senderName" to senderName.trim().ifBlank { "أنا" }.take(60),
-            "text" to cleanText,
-            "isFromMe" to isFromMe,
-            "messageType" to validType,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
-        try {
-            docRef.set(payload).await()
-            docRef.id
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            throw e
-        }
-    }
-
+    // Call History & Family Updates Wall
+    fun observeCalls(userId: String): Flow<FirestoreUiState<List<CallRecord>>>
     suspend fun logCall(
+        peerUid: String,
         memberName: String,
         memberRelation: String,
         callType: String,
-        direction: String = "outgoing",
-        durationSeconds: Long = 0L
-    ): Result<String> = runCatching {
-        val uid = requireUserId()
-        val validCallType = if (callType == "video") "video" else "voice"
-        val validDirection = if (direction in listOf("outgoing", "incoming", "missed")) direction else "outgoing"
-        val validDuration = durationSeconds.coerceIn(0L, 86400L)
+        direction: String,
+        durationSeconds: Long
+    ): Result<Unit>
 
-        val docRef = db.collection("calls").document()
-        val payload = mapOf(
-            "userId" to uid,
-            "memberName" to memberName.trim().ifBlank { "أفراد العائلة" }.take(60),
-            "memberRelation" to memberRelation.trim().ifBlank { "العائلة" }.take(40),
-            "callType" to validCallType,
-            "direction" to validDirection,
-            "durationSeconds" to validDuration,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
-        try {
-            docRef.set(payload).await()
-            docRef.id
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            throw e
-        }
-    }
-
+    fun observeUpdates(): Flow<FirestoreUiState<List<FamilyUpdate>>>
     suspend fun postFamilyUpdate(
         authorName: String,
         title: String,
         content: String,
         category: String = "family_news"
-    ): Result<String> = runCatching {
-        val uid = requireUserId()
-        val validCategory = if (category in listOf("family_news", "occasion", "release")) category else "family_news"
+    ): Result<Unit>
 
-        val docRef = db.collection("updates").document()
-        val payload = mapOf(
+    suspend fun likeFamilyUpdate(updateId: String, currentLikes: Int): Result<Unit>
+}
+
+class FamilyRepository(context: Context) : FamilyDataSource {
+
+    private val databaseId: String = context.getString(R.string.firestore_database_id)
+    private val db: FirebaseFirestore = Firebase.firestore(databaseId)
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
+
+    override fun currentUid(): String? = auth.currentUser?.uid
+
+    /**
+     * Automatically registers or refreshes the signed-in Google user in `/users/{uid}` and
+     * `/public_profiles/{uid}` without ever deleting existing user content or requiring manual approval.
+     * Fully offline-resilient: never fails login when Firestore starts momentarily offline.
+     */
+    override suspend fun autoRegisterGoogleUser(user: FirebaseUser): Result<UserProfile> {
+        val uid = user.uid
+        val googleName = user.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "مستخدم Family"
+        val googleEmail = user.email.orEmpty()
+        val googlePhoto = user.photoUrl?.toString().orEmpty()
+        val derivedUsername = googleEmail.substringBefore("@")
+            .lowercase()
+            .replace(Regex("[^a-z0-9_\\-]"), "_")
+            .ifBlank { "user_${uid.take(6)}" }
+            .take(40)
+
+        try {
+            db.enableNetwork()
+        } catch (_: Exception) {
+        }
+
+        val userRef = db.collection("users").document(uid)
+        val publicRef = db.collection("public_profiles").document(uid)
+
+        // Read existing profile with bounded timeout + cache fallback so offline startup never blocks sign-in
+        var existingSnap = withTimeoutOrNull(4_000L) {
+            try {
+                userRef.get().await()
+            } catch (e: Exception) {
+                Log.w(TAG, "Server get for profile failed, retrying cache: ${e.message}")
+                null
+            }
+        }
+        if (existingSnap == null) {
+            existingSnap = try {
+                userRef.get(Source.CACHE).await()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val existingProfile = existingSnap?.takeIf { it.exists() }?.toObject(UserProfile::class.java)
+        val customPhotoRemoved = existingProfile?.customPhotoRemoved ?: false
+        val finalDisplayName = existingProfile?.displayName?.takeIf { it.isNotBlank() } ?: googleName
+        val finalUsername = existingProfile?.username?.takeIf { it.isNotBlank() } ?: derivedUsername
+        val finalPhotoUrl = when {
+            customPhotoRemoved -> ""
+            !existingProfile?.photoUrl.isNullOrBlank() -> existingProfile!!.photoUrl
+            else -> googlePhoto
+        }
+        val finalStatus = existingProfile?.statusMessage?.takeIf { it.isNotBlank() } ?: "متصل مع العائلة ❤️"
+        val finalFamilyName = existingProfile?.familyName?.takeIf { it.isNotBlank() } ?: "عائلتي"
+        val notificationsEnabled = existingProfile?.notificationsEnabled ?: true
+        val notificationSoundUri = existingProfile?.notificationSoundUri?.takeIf { it.isNotBlank() }
+            ?: "DEFAULT_NOTIFICATION"
+        val callRingtoneUri = existingProfile?.callRingtoneUri?.takeIf { it.isNotBlank() }
+            ?: "DEFAULT_RINGTONE"
+
+        val fcmToken = withTimeoutOrNull(2_000L) {
+            try {
+                FirebaseMessaging.getInstance().token.await()
+            } catch (_: Exception) {
+                null
+            }
+        } ?: existingProfile?.fcmToken.orEmpty()
+
+        val userPayload = mutableMapOf<String, Any>(
             "userId" to uid,
-            "authorName" to authorName.trim().ifBlank { "عضو العائلة" }.take(60),
-            "title" to title.trim().ifBlank { "تحديث عائلي" }.take(100),
-            "content" to content.trim().ifBlank { "❤️" }.take(500),
-            "category" to validCategory,
-            "likesCount" to 1L,
-            "createdAt" to FieldValue.serverTimestamp(),
+            "username" to finalUsername,
+            "displayName" to finalDisplayName.take(80),
+            "email" to googleEmail.take(160),
+            "photoUrl" to finalPhotoUrl,
+            "customPhotoRemoved" to customPhotoRemoved,
+            "statusMessage" to finalStatus.take(160),
+            "familyName" to finalFamilyName.take(80),
+            "notificationsEnabled" to notificationsEnabled,
+            "notificationSoundUri" to notificationSoundUri,
+            "callRingtoneUri" to callRingtoneUri,
+            "fcmToken" to fcmToken,
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        try {
-            docRef.set(payload).await()
-            docRef.id
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            throw e
+        if (existingProfile?.createdAt == null) {
+            userPayload["createdAt"] = FieldValue.serverTimestamp()
         }
-    }
 
-    suspend fun likeFamilyUpdate(updateId: String, currentLikes: Long): Result<Unit> = runCatching {
-        requireUserId()
-        val docRef = db.collection("updates").document(updateId)
-        val nextLikes = (currentLikes + 1L).coerceIn(0L, 10000L)
-        val payload = mapOf(
-            "likesCount" to nextLikes,
-            "updatedAt" to FieldValue.serverTimestamp()
+        val publicPayload = mutableMapOf<String, Any>(
+            "uid" to uid,
+            "displayName" to finalDisplayName.take(80),
+            "photoUrl" to finalPhotoUrl,
+            "statusMessage" to finalStatus.take(160),
+            "updatedAt" to FieldValue.serverTimestamp(),
+            "lastSeen" to FieldValue.serverTimestamp()
         )
-        try {
-            docRef.update(payload).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
-            throw e
+        if (existingProfile?.createdAt == null) {
+            publicPayload["createdAt"] = FieldValue.serverTimestamp()
         }
-    }
 
-    fun observeCallSessions(userId: String = requireUserId()): Flow<List<CallSession>> = flow {
-        val path = "call_sessions"
-        emitAll(
-            db.collection(path)
-                .whereArrayContains("participantUids", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        CallSession::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+        // Queue Firestore batch write (succeeds immediately into local persistence even if momentarily offline)
+        val writeTask = db.runBatch { batch ->
+            batch.set(userRef, userPayload, SetOptions.merge())
+            batch.set(publicRef, publicPayload, SetOptions.merge())
+        }
+        withTimeoutOrNull(5_000L) {
+            try {
+                writeTask.await()
+            } catch (e: Exception) {
+                Log.w(TAG, "Auto-register batch awaiting server sync: ${e.message}")
+            }
+        }
+
+        val resolved = UserProfile(
+            id = uid,
+            userId = uid,
+            username = finalUsername,
+            displayName = finalDisplayName,
+            email = googleEmail,
+            photoUrl = finalPhotoUrl,
+            customPhotoRemoved = customPhotoRemoved,
+            statusMessage = finalStatus,
+            familyName = finalFamilyName,
+            notificationsEnabled = notificationsEnabled,
+            notificationSoundUri = notificationSoundUri,
+            callRingtoneUri = callRingtoneUri,
+            fcmToken = fcmToken
         )
+        return Result.success(resolved)
     }
 
-    fun observeCallSession(sessionId: String, userId: String = requireUserId()): Flow<CallSession?> = flow {
-        val path = "call_sessions/$sessionId"
-        emitAll(
-            db.collection("call_sessions").document(sessionId)
-                .snapshots()
-                .map { snapshot ->
-                    if (snapshot.exists()) {
-                        snapshot.toObject(
-                            CallSession::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    override fun observeUserProfile(userId: String): Flow<FirestoreUiState<UserProfile?>> = callbackFlow {
+        if (userId.isBlank()) {
+            trySend(FirestoreUiState.Success(null))
+            awaitClose { }
+            return@callbackFlow
+        }
+        val listener = db.collection("users").document(userId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.GET, "users/$userId")
+                    trySend(
+                        FirestoreUiState.Error(
+                            error.localizedMessage ?: "تعذر تحميل الملف الشخصي",
+                            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
                         )
-                    } else {
-                        null
-                    }
+                    )
+                    return@addSnapshotListener
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
-                    }
-                    throw error
-                }
-        )
+                val profile = snapshot?.takeIf { it.exists() }?.toObject(UserProfile::class.java)
+                trySend(FirestoreUiState.Success(profile))
+            }
+        awaitClose { listener.remove() }
     }
 
-    suspend fun createCallSession(
-        callerName: String,
-        callerUsername: String,
+    override fun observePublicDirectory(excludeUid: String): Flow<FirestoreUiState<List<PublicProfile>>> = callbackFlow {
+        val listener = db.collection("public_profiles")
+            .orderBy("displayName", Query.Direction.ASCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "public_profiles")
+                    trySend(
+                        FirestoreUiState.Error(
+                            error.localizedMessage ?: "تعذر تحميل دليل المستخدمين",
+                            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        )
+                    )
+                    return@addSnapshotListener
+                }
+                val users = snapshot?.documents
+                    ?.mapNotNull { it.toObject(PublicProfile::class.java) }
+                    ?.filter { it.uid.isNotBlank() && it.uid != excludeUid }
+                    ?: emptyList()
+                trySend(FirestoreUiState.Success(users))
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override fun observeConversations(userId: String): Flow<FirestoreUiState<List<Conversation>>> = callbackFlow {
+        if (userId.isBlank()) {
+            trySend(FirestoreUiState.Success(emptyList()))
+            awaitClose { }
+            return@callbackFlow
+        }
+        val listener = db.collection("conversations")
+            .whereArrayContains("participantIds", userId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "conversations")
+                    trySend(
+                        FirestoreUiState.Error(
+                            error.localizedMessage ?: "تعذر تحميل المحادثات",
+                            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        )
+                    )
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.documents
+                    ?.mapNotNull { it.toObject(Conversation::class.java) }
+                    ?.sortedByDescending { it.lastMessageAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+                    ?: emptyList()
+                trySend(FirestoreUiState.Success(list))
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override fun observeConversationMessages(conversationId: String): Flow<FirestoreUiState<List<DirectMessage>>> = callbackFlow {
+        if (conversationId.isBlank()) {
+            trySend(FirestoreUiState.Success(emptyList()))
+            awaitClose { }
+            return@callbackFlow
+        }
+        val listener = db.collection("conversations")
+            .document(conversationId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "conversations/$conversationId/messages")
+                    trySend(
+                        FirestoreUiState.Error(
+                            error.localizedMessage ?: "تعذر تحميل الرسائل",
+                            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        )
+                    )
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.documents
+                    ?.mapNotNull { it.toObject(DirectMessage::class.java) }
+                    ?: emptyList()
+                trySend(FirestoreUiState.Success(list))
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override suspend fun ensurePrivateConversation(
+        currentUser: UserProfile,
+        peer: PublicProfile
+    ): Result<Conversation> {
+        val myUid = currentUid() ?: currentUser.userId
+        if (myUid.isBlank() || peer.uid.isBlank() || myUid == peer.uid) {
+            return Result.failure(IllegalArgumentException("مستخدم غير صالح لبدء محادثة"))
+        }
+        val convId = ConversationIds.privateConversationId(myUid, peer.uid)
+        val sortedIds = ConversationIds.sortedParticipants(myUid, peer.uid)
+        val names = mapOf(
+            myUid to currentUser.displayName.ifBlank { "أنا" },
+            peer.uid to peer.displayName.ifBlank { "فرد من العائلة" }
+        )
+        val photos = mapOf(
+            myUid to currentUser.photoUrl,
+            peer.uid to peer.photoUrl
+        )
+
+        val ref = db.collection("conversations").document(convId)
+        return try {
+            val existing = withTimeoutOrNull(3_000L) {
+                try {
+                    ref.get().await()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (existing != null && existing.exists()) {
+                val existingConv = existing.toObject(Conversation::class.java)
+                val updateData = mapOf(
+                    "conversationId" to convId,
+                    "participantIds" to sortedIds,
+                    "participantNames" to names,
+                    "participantPhotos" to photos,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                withTimeoutOrNull(3_000L) {
+                    try {
+                        ref.set(updateData, SetOptions.merge()).await()
+                    } catch (_: Exception) {
+                    }
+                }
+                Result.success(
+                    existingConv?.copy(
+                        participantNames = names,
+                        participantPhotos = photos
+                    ) ?: Conversation(
+                        id = convId,
+                        conversationId = convId,
+                        participantIds = sortedIds,
+                        participantNames = names,
+                        participantPhotos = photos
+                    )
+                )
+            } else {
+                val createData = mapOf(
+                    "conversationId" to convId,
+                    "participantIds" to sortedIds,
+                    "participantNames" to names,
+                    "participantPhotos" to photos,
+                    "lastMessage" to "",
+                    "lastSenderId" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                withTimeoutOrNull(4_000L) {
+                    ref.set(createData).await()
+                }
+                Result.success(
+                    Conversation(
+                        id = convId,
+                        conversationId = convId,
+                        participantIds = sortedIds,
+                        participantNames = names,
+                        participantPhotos = photos
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.WRITE, "conversations/$convId"))
+        }
+    }
+
+    override suspend fun sendDirectMessage(
+        conversation: Conversation,
+        sender: UserProfile,
+        text: String,
+        messageType: String,
+        attachment: MediaAttachmentPayload?
+    ): Result<DirectMessage> {
+        val myUid = currentUid() ?: sender.userId
+        if (myUid.isBlank()) return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً"))
+
+        val convId = conversation.conversationId.ifBlank { conversation.id }
+        val cleanText = text.trim()
+        val effectiveType = attachment?.messageType ?: messageType
+        val previewText = when {
+            cleanText.isNotBlank() -> cleanText
+            attachment != null -> attachment.fallbackCaption.ifBlank { "مرفق" }
+            else -> return Result.failure(IllegalArgumentException("الرسالة فارغة"))
+        }
+
+        val messageId = "msg_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val convRef = db.collection("conversations").document(convId)
+        val msgRef = convRef.collection("messages").document(messageId)
+
+        val msgPayload = mutableMapOf<String, Any>(
+            "messageId" to messageId,
+            "conversationId" to convId,
+            "participantIds" to conversation.participantIds,
+            "senderId" to myUid,
+            "senderName" to sender.displayName.ifBlank { "فرد من العائلة" }.take(80),
+            "text" to cleanText.take(2000),
+            "messageType" to effectiveType,
+            "mediaUrl" to (attachment?.mediaUrl ?: ""),
+            "mediaFileName" to (attachment?.mediaFileName ?: "").take(160),
+            "mediaMimeType" to (attachment?.mediaMimeType ?: "").take(120),
+            "mediaSizeBytes" to (attachment?.mediaSizeBytes ?: 0L),
+            "mediaDurationMs" to (attachment?.mediaDurationMs ?: 0L),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+
+        val convUpdate = mapOf(
+            "conversationId" to convId,
+            "participantIds" to conversation.participantIds,
+            "participantNames" to conversation.participantNames,
+            "participantPhotos" to conversation.participantPhotos,
+            "lastMessage" to previewText.take(1000),
+            "lastSenderId" to myUid,
+            "lastMessageAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        return try {
+            db.runBatch { batch ->
+                batch.set(convRef, convUpdate, SetOptions.merge())
+                batch.set(msgRef, msgPayload)
+            }.await()
+
+            Result.success(
+                DirectMessage(
+                    id = messageId,
+                    messageId = messageId,
+                    conversationId = convId,
+                    participantIds = conversation.participantIds,
+                    senderId = myUid,
+                    senderName = sender.displayName,
+                    text = cleanText,
+                    messageType = effectiveType,
+                    mediaUrl = attachment?.mediaUrl.orEmpty(),
+                    mediaFileName = attachment?.mediaFileName.orEmpty(),
+                    mediaMimeType = attachment?.mediaMimeType.orEmpty(),
+                    mediaSizeBytes = attachment?.mediaSizeBytes ?: 0L,
+                    mediaDurationMs = attachment?.mediaDurationMs ?: 0L
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.CREATE, "conversations/$convId/messages/$messageId"))
+        }
+    }
+
+    override suspend fun saveUserProfile(
+        displayName: String,
+        statusMessage: String,
+        familyName: String,
+        notificationsEnabled: Boolean,
+        notificationSoundUri: String,
+        callRingtoneUri: String
+    ): Result<Unit> {
+        val uid = currentUid() ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً"))
+        val cleanName = displayName.trim().ifBlank { "مستخدم Family" }.take(80)
+        val cleanStatus = statusMessage.trim().ifBlank { "متصل مع العائلة ❤️" }.take(160)
+        val cleanFamily = familyName.trim().ifBlank { "عائلتي" }.take(80)
+
+        return try {
+            val userRef = db.collection("users").document(uid)
+            val publicRef = db.collection("public_profiles").document(uid)
+            db.runBatch { batch ->
+                batch.set(
+                    userRef,
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to cleanName,
+                        "statusMessage" to cleanStatus,
+                        "familyName" to cleanFamily,
+                        "notificationsEnabled" to notificationsEnabled,
+                        "notificationSoundUri" to notificationSoundUri,
+                        "callRingtoneUri" to callRingtoneUri,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                batch.set(
+                    publicRef,
+                    mapOf(
+                        "uid" to uid,
+                        "displayName" to cleanName,
+                        "statusMessage" to cleanStatus,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "lastSeen" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.UPDATE, "users/$uid"))
+        }
+    }
+
+    override suspend fun updateProfilePicture(photoUrl: String, customPhotoRemoved: Boolean): Result<Unit> {
+        val uid = currentUid() ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً"))
+        return try {
+            val userRef = db.collection("users").document(uid)
+            val publicRef = db.collection("public_profiles").document(uid)
+            val snap = withTimeoutOrNull(3_000L) {
+                try { userRef.get().await() } catch (_: Exception) { null }
+            }
+            val currentName = snap?.getString("displayName")?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: "مستخدم Family"
+
+            db.runBatch { batch ->
+                batch.set(
+                    userRef,
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to currentName,
+                        "photoUrl" to photoUrl,
+                        "customPhotoRemoved" to customPhotoRemoved,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+                batch.set(
+                    publicRef,
+                    mapOf(
+                        "uid" to uid,
+                        "displayName" to currentName,
+                        "photoUrl" to photoUrl,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "lastSeen" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.UPDATE, "users/$uid"))
+        }
+    }
+
+    override suspend fun createFullUserDataBackup(reason: String): Result<DataBackup> {
+        val uid = currentUid() ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً"))
+        return try {
+            val profileDoc = db.collection("users").document(uid).get().await()
+            val convsSnap = db.collection("conversations").whereArrayContains("participantIds", uid).get().await()
+            val callsSnap = db.collection("calls").whereEqualTo("userId", uid).get().await()
+
+            val convArray = JSONArray()
+            for (doc in convsSnap.documents) {
+                convArray.put(
+                    JSONObject().apply {
+                        put("id", doc.id)
+                        put("lastMessage", doc.getString("lastMessage") ?: "")
+                        put("lastSenderId", doc.getString("lastSenderId") ?: "")
+                    }
+                )
+            }
+            val callsArray = JSONArray()
+            for (doc in callsSnap.documents) {
+                callsArray.put(
+                    JSONObject().apply {
+                        put("memberName", doc.getString("memberName") ?: "")
+                        put("callType", doc.getString("callType") ?: "voice")
+                        put("durationSeconds", doc.getLong("durationSeconds") ?: 0L)
+                    }
+                )
+            }
+
+            val rootJson = JSONObject().apply {
+                put("userId", uid)
+                put("displayName", profileDoc.getString("displayName") ?: "")
+                put("statusMessage", profileDoc.getString("statusMessage") ?: "")
+                put("conversations", convArray)
+                put("calls", callsArray)
+            }.toString().take(190_000)
+
+            val recordCount = 1 + convsSnap.size() + callsSnap.size()
+            val backupId = "backup_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            db.collection("user_backups").document(backupId).set(
+                mapOf(
+                    "userId" to uid,
+                    "reason" to reason.take(80),
+                    "recordCount" to recordCount,
+                    "backupDataJson" to rootJson,
+                    "backedUpAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(
+                DataBackup(
+                    id = backupId,
+                    userId = uid,
+                    reason = reason,
+                    recordCount = recordCount,
+                    backupDataJson = rootJson
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.CREATE, "user_backups"))
+        }
+    }
+
+    override fun observeCallSessions(userId: String): Flow<List<CallSession>> = callbackFlow {
+        if (userId.isBlank()) {
+            trySend(emptyList())
+            awaitClose { }
+            return@callbackFlow
+        }
+        val listener = db.collection("call_sessions")
+            .whereArrayContains("participantUids", userId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "call_sessions")
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.documents
+                    ?.mapNotNull { it.toObject(CallSession::class.java) }
+                    ?.sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override fun observeCallSession(sessionId: String): Flow<CallSession?> = callbackFlow {
+        if (sessionId.isBlank()) {
+            trySend(null)
+            awaitClose { }
+            return@callbackFlow
+        }
+        val listener = db.collection("call_sessions").document(sessionId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.GET, "call_sessions/$sessionId")
+                    return@addSnapshotListener
+                }
+                trySend(snapshot?.takeIf { it.exists() }?.toObject(CallSession::class.java))
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override suspend fun createCallSession(
+        callerProfile: UserProfile,
+        peerUid: String,
         calleeName: String,
-        calleeUsername: String,
         memberRelation: String,
         callType: String
-    ): Result<CallSession> = runCatching {
-        val uid = requireUserId()
-        val validCallType = if (callType == "video") "video" else "voice"
-        val cleanCallerName = callerName.trim().ifBlank { "عضو العائلة" }.take(60)
-        val cleanCallerUsername = callerUsername.trim().take(40)
-        val cleanCalleeName = calleeName.trim().ifBlank { "أفراد العائلة" }.take(60)
-        val cleanCalleeUsername = calleeUsername.trim().take(40)
-        val cleanRelation = memberRelation.trim().ifBlank { "العائلة" }.take(40)
+    ): Result<CallSession> {
+        val callerUid = currentUid() ?: callerProfile.userId
+        if (callerUid.isBlank()) return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً"))
 
-        val calleeUid = if (cleanCalleeUsername.length >= 2) {
-            lookupUserByUsername(cleanCalleeUsername).getOrNull()?.userId.orEmpty().take(128)
+        val sessionId = "call_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        val isVideo = callType == "video"
+        val participants = if (peerUid.isNotBlank() && peerUid != callerUid) {
+            listOf(callerUid, peerUid)
         } else {
-            ""
+            listOf(callerUid)
         }
-        val participants = listOfNotNull(
-            uid,
-            calleeUid.takeIf { it.isNotBlank() && it != uid }
-        ).distinct()
 
-        val docRef = db.collection("call_sessions").document()
-        val callerVideoOn = validCallType == "video"
         val payload = mapOf(
-            "callerUid" to uid,
-            "callerName" to cleanCallerName,
-            "callerUsername" to cleanCallerUsername,
-            "calleeUid" to calleeUid,
-            "calleeName" to cleanCalleeName,
-            "calleeUsername" to cleanCalleeUsername,
-            "memberRelation" to cleanRelation,
+            "callerUid" to callerUid,
+            "callerName" to callerProfile.displayName.ifBlank { "فرد من العائلة" }.take(80),
+            "callerUsername" to callerProfile.username.take(60),
+            "callerPhoto" to callerProfile.photoUrl,
+            "calleeUid" to peerUid.take(128),
+            "calleeName" to calleeName.ifBlank { "فرد من العائلة" }.take(80),
+            "calleeUsername" to "",
+            "memberRelation" to memberRelation.ifBlank { "العائلة" }.take(40),
             "participantUids" to participants,
-            "callType" to validCallType,
+            "callType" to if (isVideo) "video" else "voice",
             "status" to "ringing",
-            "callerVideoEnabled" to callerVideoOn,
+            "callerVideoEnabled" to isVideo,
             "calleeVideoEnabled" to false,
             "callerCameraFacing" to "front",
             "calleeCameraFacing" to "front",
@@ -775,132 +745,233 @@ class FamilyRepository(private val db: FirebaseFirestore) {
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        try {
-            docRef.set(payload).await()
-            CallSession(
-                id = docRef.id,
-                callerUid = uid,
-                callerName = cleanCallerName,
-                callerUsername = cleanCallerUsername,
-                calleeUid = calleeUid,
-                calleeName = cleanCalleeName,
-                calleeUsername = cleanCalleeUsername,
-                memberRelation = cleanRelation,
-                participantUids = participants,
-                callType = validCallType,
-                status = "ringing",
-                callerVideoEnabled = callerVideoOn,
-                calleeVideoEnabled = false,
-                callerCameraFacing = "front",
-                calleeCameraFacing = "front"
+
+        return try {
+            db.collection("call_sessions").document(sessionId).set(payload).await()
+            Result.success(
+                CallSession(
+                    id = sessionId,
+                    callerUid = callerUid,
+                    callerName = callerProfile.displayName.ifBlank { "فرد من العائلة" },
+                    callerUsername = callerProfile.username,
+                    callerPhoto = callerProfile.photoUrl,
+                    calleeUid = peerUid,
+                    calleeName = calleeName,
+                    memberRelation = memberRelation,
+                    participantUids = participants,
+                    callType = if (isVideo) "video" else "voice",
+                    status = "ringing",
+                    callerVideoEnabled = isVideo
+                )
             )
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            throw e
+            Result.failure(handleFirestoreError(e, OperationType.CREATE, "call_sessions/$sessionId"))
         }
     }
 
-    suspend fun updateCallSession(sessionId: String, updates: Map<String, Any>): Result<Unit> = runCatching {
-        requireUserId()
-        val docRef = db.collection("call_sessions").document(sessionId)
-        val payload = updates.toMutableMap().apply {
+    override suspend fun updateCallSession(sessionId: String, updates: Map<String, Any>): Result<Unit> {
+        if (sessionId.isBlank()) return Result.success(Unit)
+        val merged = updates.toMutableMap().apply {
             put("updatedAt", FieldValue.serverTimestamp())
         }
-        try {
-            docRef.update(payload).await()
-        } catch (e: CancellationException) {
-            throw e
+        return try {
+            db.collection("call_sessions").document(sessionId).update(merged).await()
+            Result.success(Unit)
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
-            throw e
+            Result.failure(handleFirestoreError(e, OperationType.UPDATE, "call_sessions/$sessionId"))
         }
     }
 
-    suspend fun endCallSession(
+    override suspend fun endCallSession(
         sessionId: String,
         endedByName: String,
-        rejected: Boolean = false
-    ): Result<Unit> = runCatching {
-        val uid = requireUserId()
-        val docRef = db.collection("call_sessions").document(sessionId)
-        val statusValue = if (rejected) "rejected" else "ended"
-        val cleanName = endedByName.trim().ifBlank { "الطرف الآخر" }.take(60)
-        val payload = mapOf(
-            "status" to statusValue,
-            "endedByUid" to uid,
-            "endedByName" to cleanName,
-            "updatedAt" to FieldValue.serverTimestamp()
+        status: String
+    ): Result<Unit> {
+        val uid = currentUid() ?: return Result.success(Unit)
+        if (sessionId.isBlank()) return Result.success(Unit)
+        return updateCallSession(
+            sessionId = sessionId,
+            updates = mapOf(
+                "status" to status,
+                "endedByUid" to uid,
+                "endedByName" to endedByName.ifBlank { "فرد من العائلة" }.take(80)
+            )
         )
-        try {
-            docRef.update(payload).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
-            throw e
-        }
     }
 
-    suspend fun sendIceCandidate(
+    override suspend fun sendIceCandidate(
         sessionId: String,
         participantUids: List<String>,
         sdpMid: String,
         sdpMLineIndex: Int,
         candidate: String
-    ): Result<Unit> = runCatching {
-        val uid = requireUserId()
-        val participants = (participantUids + uid).filter { it.isNotBlank() }.distinct().take(2)
-        val cleanCandidate = candidate.trim().take(2048)
-        require(cleanCandidate.isNotEmpty()) { "ICE candidate empty" }
-        val docRef = db.collection("call_sessions")
-            .document(sessionId)
-            .collection("ice_candidates")
-            .document()
+    ): Result<Unit> {
+        val uid = currentUid() ?: return Result.success(Unit)
+        if (sessionId.isBlank() || candidate.isBlank()) return Result.success(Unit)
+        val candidateId = "ice_${UUID.randomUUID().toString().replace("-", "").take(18)}"
         val payload = mapOf(
             "senderUid" to uid,
-            "participantUids" to participants,
+            "participantUids" to participantUids,
             "sdpMid" to sdpMid.take(64),
             "sdpMLineIndex" to sdpMLineIndex.coerceIn(0, 16),
-            "candidate" to cleanCandidate,
+            "candidate" to candidate.take(2048),
             "createdAt" to FieldValue.serverTimestamp()
         )
-        try {
-            docRef.set(payload).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            throw e
-        }
-    }
-
-    fun observeIceCandidates(sessionId: String, userId: String = requireUserId()): Flow<List<IceCandidateRecord>> = flow {
-        val path = "call_sessions/$sessionId/ice_candidates"
-        emitAll(
+        return try {
             db.collection("call_sessions")
                 .document(sessionId)
                 .collection("ice_candidates")
-                .whereArrayContains("participantUids", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        IceCandidateRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                .document(candidateId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.CREATE, "call_sessions/$sessionId/ice_candidates"))
+        }
+    }
+
+    override fun observeIceCandidates(sessionId: String, currentUid: String): Flow<List<IceCandidateRecord>> = callbackFlow {
+        if (sessionId.isBlank() || currentUid.isBlank()) {
+            trySend(emptyList())
+            awaitClose { }
+            return@callbackFlow
+        }
+        val listener = db.collection("call_sessions")
+            .document(sessionId)
+            .collection("ice_candidates")
+            .whereArrayContains("participantUids", currentUid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "call_sessions/$sessionId/ice_candidates")
+                    return@addSnapshotListener
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
+                val list = snapshot?.documents
+                    ?.mapNotNull { it.toObject(IceCandidateRecord::class.java) }
+                    ?.filter { it.senderUid != currentUid }
+                    ?: emptyList()
+                trySend(list)
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override fun observeCalls(userId: String): Flow<FirestoreUiState<List<CallRecord>>> = callbackFlow {
+        if (userId.isBlank()) {
+            trySend(FirestoreUiState.Success(emptyList()))
+            awaitClose { }
+            return@callbackFlow
+        }
+        val listener = db.collection("calls")
+            .whereEqualTo("userId", userId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "calls")
+                    trySend(
+                        FirestoreUiState.Error(
+                            error.localizedMessage ?: "تعذر تحميل سجل المكالمات",
+                            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        )
+                    )
+                    return@addSnapshotListener
                 }
-        )
+                val list = snapshot?.documents
+                    ?.mapNotNull { it.toObject(CallRecord::class.java) }
+                    ?.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    ?: emptyList()
+                trySend(FirestoreUiState.Success(list))
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override suspend fun logCall(
+        peerUid: String,
+        memberName: String,
+        memberRelation: String,
+        callType: String,
+        direction: String,
+        durationSeconds: Long
+    ): Result<Unit> {
+        val uid = currentUid() ?: return Result.success(Unit)
+        val callId = "calllog_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        return try {
+            db.collection("calls").document(callId).set(
+                mapOf(
+                    "userId" to uid,
+                    "peerUid" to peerUid.take(128),
+                    "memberName" to memberName.ifBlank { "فرد من العائلة" }.take(80),
+                    "memberRelation" to memberRelation.ifBlank { "العائلة" }.take(40),
+                    "callType" to if (callType == "video") "video" else "voice",
+                    "direction" to direction,
+                    "durationSeconds" to durationSeconds.coerceIn(0L, 86_400L),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.CREATE, "calls/$callId"))
+        }
+    }
+
+    override fun observeUpdates(): Flow<FirestoreUiState<List<FamilyUpdate>>> = callbackFlow {
+        val listener = db.collection("updates")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.LIST, "updates")
+                    trySend(
+                        FirestoreUiState.Error(
+                            error.localizedMessage ?: "تعذر تحميل التحديثات",
+                            error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        )
+                    )
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.documents
+                    ?.mapNotNull { it.toObject(FamilyUpdate::class.java) }
+                    ?: emptyList()
+                trySend(FirestoreUiState.Success(list))
+            }
+        awaitClose { listener.remove() }
+    }
+
+    override suspend fun postFamilyUpdate(
+        authorName: String,
+        title: String,
+        content: String,
+        category: String
+    ): Result<Unit> {
+        val uid = currentUid() ?: return Result.failure(IllegalStateException("يجب تسجيل الدخول أولاً"))
+        val updateId = "upd_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        return try {
+            db.collection("updates").document(updateId).set(
+                mapOf(
+                    "userId" to uid,
+                    "authorName" to authorName.ifBlank { "فرد من العائلة" }.take(80),
+                    "title" to title.trim().take(120),
+                    "content" to content.trim().take(1000),
+                    "category" to category,
+                    "likesCount" to 0,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.CREATE, "updates/$updateId"))
+        }
+    }
+
+    override suspend fun likeFamilyUpdate(updateId: String, currentLikes: Int): Result<Unit> {
+        if (updateId.isBlank()) return Result.success(Unit)
+        return try {
+            db.collection("updates").document(updateId).update(
+                mapOf(
+                    "likesCount" to (currentLikes + 1).coerceAtMost(100_000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(handleFirestoreError(e, OperationType.UPDATE, "updates/$updateId"))
+        }
     }
 }

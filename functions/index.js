@@ -36,21 +36,20 @@ async function sendToUser(uid, data) {
 
 exports.notifyIncomingCall = onDocumentCreated(
   {
-    document: "call_signals/{signalId}",
+    document: "call_sessions/{sessionId}",
     database: DATABASE_ID,
     region: REGION,
     retry: true
   },
   async (event) => {
     const call = event.data && event.data.data();
-    if (!call || call.status !== "ringing" || !call.calleeId) return;
-    await sendToUser(call.calleeId, {
+    if (!call || call.status !== "ringing" || !call.calleeUid) return;
+    await sendToUser(call.calleeUid, {
       type: "call",
-      signalId: event.params.signalId,
-      callerId: call.callerId,
+      sessionId: event.params.sessionId,
+      callerUid: call.callerUid,
       callerName: call.callerName,
-      callerPhoto: call.callerPhoto || "",
-      calleeId: call.calleeId,
+      calleeUid: call.calleeUid,
       calleeName: call.calleeName || "",
       callType: call.callType === "video" ? "video" : "voice",
       status: "ringing"
@@ -60,7 +59,7 @@ exports.notifyIncomingCall = onDocumentCreated(
 
 exports.notifyCallStatus = onDocumentUpdated(
   {
-    document: "call_signals/{signalId}",
+    document: "call_sessions/{sessionId}",
     database: DATABASE_ID,
     region: REGION,
     retry: true
@@ -69,22 +68,21 @@ exports.notifyCallStatus = onDocumentUpdated(
     const before = event.data.before.data();
     const after = event.data.after.data();
     if (!before || !after || before.status === after.status) return;
-    if (!["accepted", "declined", "ended"].includes(after.status)) return;
+    if (!["connected", "rejected", "ended"].includes(after.status)) return;
 
     const payload = {
       type: "call",
-      signalId: event.params.signalId,
-      callerId: after.callerId,
+      sessionId: event.params.sessionId,
+      callerUid: after.callerUid,
       callerName: after.callerName || "",
-      callerPhoto: after.callerPhoto || "",
-      calleeId: after.calleeId,
+      calleeUid: after.calleeUid,
       calleeName: after.calleeName || "",
       callType: after.callType === "video" ? "video" : "voice",
       status: after.status
     };
     await Promise.all([
-      sendToUser(after.callerId, payload),
-      sendToUser(after.calleeId, payload)
+      sendToUser(after.callerUid, payload),
+      sendToUser(after.calleeUid, payload)
     ]);
   }
 );

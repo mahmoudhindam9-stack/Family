@@ -8,13 +8,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Hardened Global Helpers
     function isSignedIn() {
       return request.auth != null;
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -25,72 +24,24 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // 1. UserProfile Validation Blueprint
+    // 1. Private UserProfile (/users/{userId})
     function isValidUserProfile(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.userId == request.auth.uid &&
-             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
-             data.statusMessage is string && data.statusMessage.size() >= 1 && data.statusMessage.size() <= 120 &&
-             data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 60 &&
-             data.notificationsEnabled is bool &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('username' in data) || (data.username is string && data.username.size() <= 60)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000)) &&
+             (!('customPhotoRemoved' in data) || data.customPhotoRemoved is bool) &&
+             (!('statusMessage' in data) || (data.statusMessage is string && data.statusMessage.size() <= 160)) &&
+             (!('familyName' in data) || (data.familyName is string && data.familyName.size() <= 80)) &&
+             (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+             (!('notificationSoundUri' in data) || (data.notificationSoundUri is string && data.notificationSoundUri.size() <= 256)) &&
+             (!('callRingtoneUri' in data) || (data.callRingtoneUri is string && data.callRingtoneUri.size() <= 256)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // 2. FamilyMember Validation Blueprint
-    function isValidFamilyMember(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.userId == request.auth.uid &&
-             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
-             data.relation is string && data.relation.size() >= 1 && data.relation.size() <= 40 &&
-             data.status is string && (data.status == 'approved' || data.status == 'pending') &&
-             data.isOnline is bool &&
-             data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 20 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    // 3. ChatMessage Validation Blueprint
-    function isValidChatMessage(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.userId == request.auth.uid &&
-             data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 80 &&
-             data.conversationTitle is string && data.conversationTitle.size() >= 1 && data.conversationTitle.size() <= 60 &&
-             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
-             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
-             data.isFromMe is bool &&
-             data.messageType is string && (data.messageType == 'text' || data.messageType == 'checkin' || data.messageType == 'heart') &&
-             data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    // 4. CallRecord Validation Blueprint
-    function isValidCallRecord(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.userId == request.auth.uid &&
-             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 60 &&
-             data.memberRelation is string && data.memberRelation.size() >= 1 && data.memberRelation.size() <= 40 &&
-             data.callType is string && (data.callType == 'voice' || data.callType == 'video') &&
-             data.direction is string && (data.direction == 'outgoing' || data.direction == 'incoming' || data.direction == 'missed') &&
-             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
-             data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    // 5. FamilyUpdate Validation Blueprint
-    function isValidFamilyUpdate(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.userId == request.auth.uid &&
-             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
-             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
-             data.content is string && data.content.size() >= 1 && data.content.size() <= 500 &&
-             data.category is string && (data.category == 'family_news' || data.category == 'occasion' || data.category == 'release') &&
-             data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 10000 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    // /users/{userId}
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
@@ -98,137 +49,117 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
-                       incoming().keys().hasAll(['userId', 'username', 'displayName', 'statusMessage', 'familyName', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'statusMessage', 'familyName', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
-                       isValidUserProfile(incoming()) &&
                        request.auth.uid == userId &&
-                       existing().userId == request.auth.uid &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'statusMessage', 'familyName', 'notificationsEnabled', 'updatedAt']);
+                       isValidUserProfile(incoming()) &&
+                       (!('userId' in existing()) || incoming().userId == existing().userId);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
-    // /family_members/{memberId}
-    match /family_members/{memberId} {
-      allow get: if isSignedIn() && isValidId(memberId) && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-
-      allow create: if isSignedIn() &&
-                       isValidId(memberId) &&
-                       incoming().keys().hasAll(['userId', 'username', 'displayName', 'relation', 'status', 'isOnline', 'avatarColor', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'relation', 'status', 'isOnline', 'avatarColor', 'createdAt', 'updatedAt']) &&
-                       isValidFamilyMember(incoming());
-
-      allow update: if isSignedIn() &&
-                       isValidId(memberId) &&
-                       isValidFamilyMember(incoming()) &&
-                       existing().userId == request.auth.uid &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'relation', 'status', 'isOnline', 'avatarColor', 'updatedAt']);
-
-      allow delete: if isSignedIn() && isValidId(memberId) && resource.data.userId == request.auth.uid;
+    // 2. Global Public User Directory (/public_profiles/{userId})
+    // Readable by all authenticated users so anyone who signs in appears immediately in Chats
+    function isValidPublicProfile(data, userId) {
+      return data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 200000)) &&
+             (!('statusMessage' in data) || (data.statusMessage is string && data.statusMessage.size() <= 160)) &&
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             (!('lastSeen' in data) || (data.lastSeen is timestamp && data.lastSeen <= request.time));
     }
 
-    // /messages/{messageId}
-    match /messages/{messageId} {
-      allow get: if isSignedIn() && isValidId(messageId) && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    match /public_profiles/{userId} {
+      allow get, list: if isSignedIn();
 
-      allow create: if isSignedIn() &&
-                       isValidId(messageId) &&
-                       incoming().keys().hasAll(['userId', 'conversationId', 'conversationTitle', 'senderName', 'text', 'isFromMe', 'messageType', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'conversationId', 'conversationTitle', 'senderName', 'text', 'isFromMe', 'messageType', 'createdAt']) &&
-                       isValidChatMessage(incoming());
+      allow create, update: if isSignedIn() &&
+                               isValidId(userId) &&
+                               request.auth.uid == userId &&
+                               isValidPublicProfile(incoming(), userId);
 
-      allow update: if false;
-
-      allow delete: if isSignedIn() && isValidId(messageId) && resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
-    // /calls/{callId}
-    match /calls/{callId} {
-      allow get: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-
-      allow create: if isSignedIn() &&
-                       isValidId(callId) &&
-                       incoming().keys().hasAll(['userId', 'memberName', 'memberRelation', 'callType', 'direction', 'durationSeconds', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'memberName', 'memberRelation', 'callType', 'direction', 'durationSeconds', 'createdAt']) &&
-                       isValidCallRecord(incoming());
-
-      allow update: if false;
-
-      allow delete: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;
-    }
-
-    // /updates/{updateId}
-    match /updates/{updateId} {
-      allow get: if isSignedIn() && isValidId(updateId) && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-
-      allow create: if isSignedIn() &&
-                       isValidId(updateId) &&
-                       incoming().keys().hasAll(['userId', 'authorName', 'title', 'content', 'category', 'likesCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'title', 'content', 'category', 'likesCount', 'createdAt', 'updatedAt']) &&
-                       isValidFamilyUpdate(incoming());
-
-      allow update: if isSignedIn() &&
-                       isValidId(updateId) &&
-                       isValidFamilyUpdate(incoming()) &&
-                       existing().userId == request.auth.uid &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'title', 'content', 'updatedAt']);
-
-      allow delete: if isSignedIn() && isValidId(updateId) && resource.data.userId == request.auth.uid;
-    }
-
-    // 6. UserDirectoryEntry Validation Blueprint (Non-PII username lookup)
-    function isValidDirectoryEntry(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.userId == request.auth.uid &&
-             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+    // 3. Private 1-to-1 Conversations (/conversations/{conversationId})
+    function isValidConversation(data, conversationId) {
+      return data.conversationId is string && data.conversationId == conversationId &&
+             data.participantIds is list && data.participantIds.size() == 2 &&
+             data.participantIds[0] is string && data.participantIds[1] is string &&
+             data.participantIds[0] != data.participantIds[1] &&
+             (request.auth.uid in data.participantIds) &&
+             (!('participantNames' in data) || data.participantNames is map) &&
+             (!('participantPhotos' in data) || data.participantPhotos is map) &&
+             (!('lastMessage' in data) || (data.lastMessage is string && data.lastMessage.size() <= 1000)) &&
+             (!('lastSenderId' in data) || (data.lastSenderId is string && data.lastSenderId.size() <= 128)) &&
+             (!('lastMessageAt' in data) || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // /user_directory/{lookupKey} (get-only exact lookup, list disabled to prevent scraping)
-    match /user_directory/{lookupKey} {
-      allow get: if isSignedIn() && isValidId(lookupKey);
-      allow list: if false;
-
-      allow create: if isSignedIn() &&
-                       isValidId(lookupKey) &&
-                       incoming().keys().hasAll(['userId', 'username', 'displayName', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'updatedAt']) &&
-                       isValidDirectoryEntry(incoming());
-
-      allow update: if isSignedIn() &&
-                       isValidId(lookupKey) &&
-                       isValidDirectoryEntry(incoming()) &&
-                       existing().userId == request.auth.uid &&
-                       incoming().userId == existing().userId &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'updatedAt']);
-
-      allow delete: if isSignedIn() && isValidId(lookupKey) && resource.data.userId == request.auth.uid;
+    function isValidDirectMessage(data, conversationId) {
+      return data.conversationId is string && data.conversationId == conversationId &&
+             data.participantIds is list && data.participantIds.size() == 2 &&
+             (request.auth.uid in data.participantIds) &&
+             data.senderId is string && data.senderId == request.auth.uid &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             (!('messageId' in data) || (data.messageId is string && data.messageId.size() <= 128)) &&
+             (!('text' in data) || (data.text is string && data.text.size() <= 2000)) &&
+             data.messageType is string &&
+             (data.messageType in ['text', 'checkin', 'heart', 'image', 'video', 'audio', 'file']) &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 250000)) &&
+             (!('mediaFileName' in data) || (data.mediaFileName is string && data.mediaFileName.size() <= 160)) &&
+             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
+             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 104857600)) &&
+             (!('mediaDurationMs' in data) || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 3600000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // 7. CallSession Validation Blueprint
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) &&
+                    (resource == null || request.auth.uid in resource.data.participantIds);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participantIds);
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidConversation(incoming(), conversationId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       (request.auth.uid in existing().participantIds) &&
+                       incoming().participantIds == existing().participantIds &&
+                       isValidConversation(incoming(), conversationId);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) &&
+                      (request.auth.uid in resource.data.participantIds);
+        allow list: if isSignedIn() && isValidId(conversationId) &&
+                       (request.auth.uid in resource.data.participantIds);
+
+        allow create: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         isValidDirectMessage(incoming(), conversationId);
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(messageId) && resource.data.senderId == request.auth.uid;
+      }
+    }
+
+    // 4. Real-Time WebRTC Call Sessions (/call_sessions/{sessionId})
     function isValidCallSession(data) {
       return data.callerUid is string && data.callerUid.size() >= 1 && data.callerUid.size() <= 128 &&
-             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 60 &&
-             data.callerUsername is string && data.callerUsername.size() <= 40 &&
+             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 80 &&
+             (!('callerUsername' in data) || (data.callerUsername is string && data.callerUsername.size() <= 60)) &&
+             (!('callerPhoto' in data) || (data.callerPhoto is string && data.callerPhoto.size() <= 200000)) &&
              data.calleeUid is string && data.calleeUid.size() <= 128 &&
-             data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 60 &&
-             data.calleeUsername is string && data.calleeUsername.size() <= 40 &&
-             data.memberRelation is string && data.memberRelation.size() >= 1 && data.memberRelation.size() <= 40 &&
+             data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 80 &&
+             (!('calleeUsername' in data) || (data.calleeUsername is string && data.calleeUsername.size() <= 60)) &&
+             (!('memberRelation' in data) || (data.memberRelation is string && data.memberRelation.size() <= 40)) &&
              data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2 &&
              data.participantUids[0] is string &&
              data.callType is string && (data.callType == 'voice' || data.callType == 'video') &&
@@ -240,12 +171,11 @@ service cloud.firestore {
              data.offerSdp is string && data.offerSdp.size() <= 30000 &&
              data.answerSdp is string && data.answerSdp.size() <= 30000 &&
              data.endedByUid is string && data.endedByUid.size() <= 128 &&
-             data.endedByName is string && data.endedByName.size() <= 60 &&
+             data.endedByName is string && data.endedByName.size() <= 80 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // 8. IceCandidateRecord Validation Blueprint
     function isValidIceCandidate(data) {
       return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
              data.senderUid == request.auth.uid &&
@@ -258,35 +188,12 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // /call_sessions/{sessionId}
     match /call_sessions/{sessionId} {
       allow get: if isSignedIn() && isValidId(sessionId) && (request.auth.uid in resource.data.participantUids);
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
 
       allow create: if isSignedIn() &&
                        isValidId(sessionId) &&
-                       incoming().keys().hasAll([
-                         'callerUid', 'callerName', 'callerUsername',
-                         'calleeUid', 'calleeName', 'calleeUsername',
-                         'memberRelation', 'participantUids',
-                         'callType', 'status',
-                         'callerVideoEnabled', 'calleeVideoEnabled',
-                         'callerCameraFacing', 'calleeCameraFacing',
-                         'offerSdp', 'answerSdp',
-                         'endedByUid', 'endedByName',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'callerUid', 'callerName', 'callerUsername',
-                         'calleeUid', 'calleeName', 'calleeUsername',
-                         'memberRelation', 'participantUids',
-                         'callType', 'status',
-                         'callerVideoEnabled', 'calleeVideoEnabled',
-                         'callerCameraFacing', 'calleeCameraFacing',
-                         'offerSdp', 'answerSdp',
-                         'endedByUid', 'endedByName',
-                         'createdAt', 'updatedAt'
-                       ]) &&
                        incoming().callerUid == request.auth.uid &&
                        (request.auth.uid in incoming().participantUids) &&
                        incoming().status == 'ringing' &&
@@ -317,7 +224,6 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(sessionId) && (request.auth.uid in resource.data.participantUids);
 
-      // /call_sessions/{sessionId}/ice_candidates/{candidateId}
       match /ice_candidates/{candidateId} {
         allow get: if isSignedIn() && isValidId(sessionId) && isValidId(candidateId) && (request.auth.uid in resource.data.participantUids);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.participantUids);
@@ -332,6 +238,70 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(sessionId) && isValidId(candidateId) && (request.auth.uid in resource.data.participantUids);
       }
+    }
+
+    // 5. Call History Logs (/calls/{callId})
+    function isValidCallRecord(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
+             (!('memberRelation' in data) || (data.memberRelation is string && data.memberRelation.size() <= 40)) &&
+             (!('peerUid' in data) || (data.peerUid is string && data.peerUid.size() <= 128)) &&
+             data.callType is string && (data.callType == 'voice' || data.callType == 'video') &&
+             data.direction is string && (data.direction == 'outgoing' || data.direction == 'incoming' || data.direction == 'missed') &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(callId) && isValidCallRecord(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(callId) && resource.data.userId == request.auth.uid;
+    }
+
+    // 6. Family Updates Wall (/updates/{updateId})
+    function isValidFamilyUpdate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1000 &&
+             data.category is string && (data.category == 'family_news' || data.category == 'occasion' || data.category == 'release') &&
+             data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /updates/{updateId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(updateId) && incoming().userId == request.auth.uid && isValidFamilyUpdate(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(updateId) &&
+                       isValidFamilyUpdate(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'title', 'content', 'updatedAt'])) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+                       );
+      allow delete: if isSignedIn() && isValidId(updateId) && resource.data.userId == request.auth.uid;
+    }
+
+    // 7. User Data Backups (/user_backups/{backupId})
+    function isValidBackup(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 80 &&
+             data.recordCount is int && data.recordCount >= 0 &&
+             data.backupDataJson is string && data.backupDataJson.size() >= 2 && data.backupDataJson.size() <= 200000 &&
+             data.backedUpAt is timestamp && data.backedUpAt <= request.time;
+    }
+
+    match /user_backups/{backupId} {
+      allow get: if isSignedIn() && isValidId(backupId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(backupId) && isValidBackup(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(backupId) && resource.data.userId == request.auth.uid;
     }
   }
 }

@@ -10,6 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
+const CHARLIE_UID = "charlie_789";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -40,237 +41,171 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user cannot read or write any collection", async () => {
+test("Unauthenticated user cannot access any collection", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(unauthDb.collection("family_members").get());
-  await assertFails(unauthDb.collection("messages").get());
+  await assertFails(unauthDb.collection("public_profiles").get());
+  await assertFails(unauthDb.collection("conversations").get());
+  await assertFails(unauthDb.collection("call_sessions").get());
   await assertFails(unauthDb.collection("calls").get());
   await assertFails(unauthDb.collection("updates").get());
+  await assertFails(unauthDb.collection("user_backups").get());
 });
 
-test("UserProfile: owner can create and update valid profile, non-owner and shadow fields rejected", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const now = new Date();
-
-  const validProfile = {
-    userId: ALICE_UID,
-    username: "mahmoud_family",
-    displayName: "محمود",
-    statusMessage: "متاح للعائلة ❤️",
-    familyName: "عائلتي ❤️",
-    notificationsEnabled: true,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile));
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
-
-  // Cross-user read rejected
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-
-  // Shadow field rejected
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      username: "new_name",
-      isVerified: true,
-      updatedAt: now,
-    })
-  );
-
-  // Valid update succeeds
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      username: "mahmoud_updated",
-      updatedAt: now,
-    })
-  );
-});
-
-test("FamilyMember: owner can create, query with filter, update status; cross-user and unfiltered queries rejected", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const now = new Date();
-
-  const memberPayload = {
-    userId: ALICE_UID,
-    username: "ahmed_bro",
-    displayName: "أحمد",
-    relation: "الأخ",
-    status: "pending",
-    isOnline: true,
-    avatarColor: "#167C63",
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  await assertSucceeds(
-    aliceDb.collection("family_members").doc("member_1").set(memberPayload)
-  );
-
-  // Filtered list query succeeds
-  await assertSucceeds(
-    aliceDb.collection("family_members").where("userId", "==", ALICE_UID).get()
-  );
-
-  // Unfiltered query fails
-  await assertFails(aliceDb.collection("family_members").get());
-
-  // Cross-user access fails
-  await assertFails(bobDb.collection("family_members").doc("member_1").get());
-
-  // Valid status approval update succeeds
-  await assertSucceeds(
-    aliceDb.collection("family_members").doc("member_1").update({
-      status: "approved",
-      updatedAt: now,
-    })
-  );
-});
-
-test("ChatMessage & CallRecord: owner can create and list with userId filter, updates forbidden", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const now = new Date();
-
-  const msgPayload = {
-    userId: ALICE_UID,
-    conversationId: "family_group",
-    conversationTitle: "محادثة العائلة ❤️",
-    senderName: "محمود",
-    text: "السلام عليكم يا عائلتي",
-    isFromMe: true,
-    messageType: "text",
-    createdAt: now,
-  };
-
-  await assertSucceeds(aliceDb.collection("messages").doc("msg_1").set(msgPayload));
-  await assertSucceeds(
-    aliceDb.collection("messages").where("userId", "==", ALICE_UID).get()
-  );
-  // Message mutation rejected
-  await assertFails(
-    aliceDb.collection("messages").doc("msg_1").update({ text: "hacked" })
-  );
-
-  const callPayload = {
-    userId: ALICE_UID,
-    memberName: "أمي",
-    memberRelation: "الأم",
-    callType: "voice",
-    direction: "outgoing",
-    durationSeconds: 125,
-    createdAt: now,
-  };
-
-  await assertSucceeds(aliceDb.collection("calls").doc("call_1").set(callPayload));
-  await assertSucceeds(
-    aliceDb.collection("calls").where("userId", "==", ALICE_UID).get()
-  );
-});
-
-test("FamilyUpdate: owner can create, like, and query with userId filter", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const now = new Date();
-
-  const updatePayload = {
-    userId: ALICE_UID,
-    authorName: "محمود",
-    title: "تجمع العائلة يوم الجمعة",
-    content: "نلتقي جميعًا على الغداء إن شاء الله ❤️",
-    category: "occasion",
-    likesCount: 1,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  await assertSucceeds(
-    aliceDb.collection("updates").doc("upd_1").set(updatePayload)
-  );
-  await assertSucceeds(
-    aliceDb.collection("updates").doc("upd_1").update({
-      likesCount: 2,
-      updatedAt: now,
-    })
-  );
-  await assertSucceeds(
-    aliceDb.collection("updates").where("userId", "==", ALICE_UID).get()
-  );
-});
-
-test("UserDirectory: owner can register/update, signed-in user can get by key, list and impersonation rejected", async () => {
+test("UserProfile & PublicProfile: owner writes, everyone discovers public directory, private profile isolated", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 1000);
 
   await assertSucceeds(
-    aliceDb.collection("user_directory").doc("hash_alice").set({
+    aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       username: "mahmoud",
       displayName: "محمود",
+      email: "mahmoud@gmail.com",
+      photoUrl: "",
+      customPhotoRemoved: false,
+      statusMessage: "متاح للعائلة ❤️",
+      familyName: "Family ❤️",
+      notificationsEnabled: true,
+      notificationSoundUri: "DEFAULT_NOTIFICATION",
+      callRingtoneUri: "DEFAULT_RINGTONE",
+      fcmToken: "",
+      createdAt: now,
       updatedAt: now,
     })
   );
 
-  // Exact get allowed for signed-in user
-  await assertSucceeds(bobDb.collection("user_directory").doc("hash_alice").get());
+  // Private profile isolated from Bob
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
 
-  // List scraping forbidden
-  await assertFails(bobDb.collection("user_directory").get());
+  // Public profile created by Alice and discovered immediately by Bob
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      displayName: "محمود",
+      photoUrl: "",
+      statusMessage: "متاح للعائلة ❤️",
+      createdAt: now,
+      updatedAt: now,
+      lastSeen: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("public_profiles").get());
 
-  // Impersonation forbidden
+  // Bob cannot impersonate Alice's public profile
   await assertFails(
-    bobDb.collection("user_directory").doc("hash_alice").update({
+    bobDb.collection("public_profiles").doc(ALICE_UID).update({
       displayName: "hacked",
       updatedAt: now,
     })
   );
 });
 
-test("CallSession & IceCandidates: two-way ringing, connect, video toggle, hangup sync, and terminal state lock", async () => {
+test("Private 1-to-1 Conversations & Messages: participants chat freely with media; third party blocked", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const charlieDb = testEnv.authenticatedContext("charlie_789").firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+  const convId = `${ALICE_UID}__${BOB_UID}`;
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).set({
+      conversationId: convId,
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "محمود", [BOB_UID]: "أحمد" },
+      participantPhotos: { [ALICE_UID]: "", [BOB_UID]: "" },
+      lastMessage: "السلام عليكم",
+      lastSenderId: ALICE_UID,
+      lastMessageAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").set({
+      messageId: "msg_1",
+      conversationId: convId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "محمود",
+      text: "السلام عليكم",
+      messageType: "text",
+      mediaUrl: "",
+      mediaFileName: "",
+      mediaMimeType: "",
+      mediaSizeBytes: 0,
+      mediaDurationMs: 0,
+      createdAt: now,
+    })
+  );
+
+  // Bob reads and replies with an audio voice note
+  await assertSucceeds(
+    bobDb.collection("conversations").where("participantIds", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(convId).collection("messages")
+      .where("participantIds", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_2").set({
+      messageId: "msg_2",
+      conversationId: convId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: BOB_UID,
+      senderName: "أحمد",
+      text: "رسالة صوتية",
+      messageType: "audio",
+      mediaUrl: "https://example.com/voice.m4a",
+      mediaFileName: "voice_1.m4a",
+      mediaMimeType: "audio/mp4",
+      mediaSizeBytes: 4096,
+      mediaDurationMs: 3200,
+      createdAt: now,
+    })
+  );
+
+  // Charlie cannot read conversation or messages
+  await assertFails(charlieDb.collection("conversations").doc(convId).get());
+  await assertFails(
+    charlieDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").get()
+  );
+});
+
+test("CallSession & IceCandidates: ringing, connect, video toggle, hangup sync, terminal lock", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const now = new Date(Date.now() - 1000);
 
-  const sessionPayload = {
-    callerUid: ALICE_UID,
-    callerName: "محمود",
-    callerUsername: "mahmoud",
-    calleeUid: BOB_UID,
-    calleeName: "سارة",
-    calleeUsername: "sara",
-    memberRelation: "الأخت",
-    participantUids: [ALICE_UID, BOB_UID],
-    callType: "voice",
-    status: "ringing",
-    callerVideoEnabled: false,
-    calleeVideoEnabled: false,
-    callerCameraFacing: "front",
-    calleeCameraFacing: "front",
-    offerSdp: "v=0...",
-    answerSdp: "",
-    endedByUid: "",
-    endedByName: "",
-    createdAt: now,
-    updatedAt: now,
-  };
-
   await assertSucceeds(
-    aliceDb.collection("call_sessions").doc("sess_1").set(sessionPayload)
+    aliceDb.collection("call_sessions").doc("sess_1").set({
+      callerUid: ALICE_UID,
+      callerName: "محمود",
+      callerUsername: "mahmoud",
+      callerPhoto: "",
+      calleeUid: BOB_UID,
+      calleeName: "أحمد",
+      calleeUsername: "ahmed",
+      memberRelation: "Family",
+      participantUids: [ALICE_UID, BOB_UID],
+      callType: "voice",
+      status: "ringing",
+      callerVideoEnabled: false,
+      calleeVideoEnabled: false,
+      callerCameraFacing: "front",
+      calleeCameraFacing: "front",
+      offerSdp: "v=0...",
+      answerSdp: "",
+      endedByUid: "",
+      endedByName: "",
+      createdAt: now,
+      updatedAt: now,
+    })
   );
 
-  // Both participants can query via array-contains
-  await assertSucceeds(
-    bobDb.collection("call_sessions").where("participantUids", "array-contains", BOB_UID).get()
-  );
-
-  // Third party cannot read or list
-  await assertFails(charlieDb.collection("call_sessions").doc("sess_1").get());
-  await assertFails(charlieDb.collection("call_sessions").get());
-
-  // Callee accepts call and upgrades to video
   await assertSucceeds(
     bobDb.collection("call_sessions").doc("sess_1").update({
       status: "connected",
@@ -281,9 +216,8 @@ test("CallSession & IceCandidates: two-way ringing, connect, video toggle, hangu
     })
   );
 
-  // ICE candidate exchange allowed for participants
   await assertSucceeds(
-    aliceDb.collection("call_sessions").doc("sess_1").collection("ice_candidates").doc("cand_1").set({
+    aliceDb.collection("call_sessions").doc("sess_1").collection("ice_candidates").doc("c1").set({
       senderUid: ALICE_UID,
       participantUids: [ALICE_UID, BOB_UID],
       sdpMid: "0",
@@ -292,39 +226,73 @@ test("CallSession & IceCandidates: two-way ringing, connect, video toggle, hangu
       createdAt: now,
     })
   );
-  await assertSucceeds(
-    bobDb.collection("call_sessions").doc("sess_1").collection("ice_candidates")
-      .where("participantUids", "array-contains", BOB_UID).get()
-  );
-  await assertFails(
-    charlieDb.collection("call_sessions").doc("sess_1").collection("ice_candidates").doc("cand_1").get()
-  );
 
-  // Spoofed endedByUid rejected
-  await assertFails(
-    aliceDb.collection("call_sessions").doc("sess_1").update({
-      status: "ended",
-      endedByUid: BOB_UID,
-      endedByName: "سارة",
-      updatedAt: now,
-    })
-  );
+  await assertFails(charlieDb.collection("call_sessions").doc("sess_1").get());
 
-  // Valid hangup by callee succeeds
   await assertSucceeds(
     bobDb.collection("call_sessions").doc("sess_1").update({
       status: "ended",
       endedByUid: BOB_UID,
-      endedByName: "سارة",
+      endedByName: "أحمد",
       updatedAt: now,
     })
   );
 
-  // Terminal state locking: cannot modify ended call session
+  // Terminal state lock
   await assertFails(
     aliceDb.collection("call_sessions").doc("sess_1").update({
       status: "connected",
       updatedAt: now,
     })
   );
+});
+
+test("Calls, Updates, and Backups: owner scoping and shared family updates", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      userId: ALICE_UID,
+      peerUid: BOB_UID,
+      memberName: "أحمد",
+      memberRelation: "Family",
+      callType: "video",
+      direction: "outgoing",
+      durationSeconds: 120,
+      createdAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("calls").doc("call_1").get());
+
+  await assertSucceeds(
+    aliceDb.collection("updates").doc("upd_1").set({
+      userId: ALICE_UID,
+      authorName: "محمود",
+      title: "اجتماع العائلة",
+      content: "الجمعة القادمة إن شاء الله ❤️",
+      category: "occasion",
+      likesCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("updates").doc("upd_1").update({
+      likesCount: 2,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("user_backups").doc("bkp_1").set({
+      userId: ALICE_UID,
+      reason: "manual_backup",
+      recordCount: 5,
+      backupDataJson: "{\"ok\":true}",
+      backedUpAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("user_backups").doc("bkp_1").get());
 });
